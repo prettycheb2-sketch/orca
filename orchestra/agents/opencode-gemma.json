@@ -1,0 +1,12 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "ollama": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "Ollama (Mac Studio)",
+      "options": { "baseURL": "http://localhost:11434/v1" },
+      "models": { "gemma4": { "name": "Gemma 4" } }
+    }
+  },
+  "model": "ollama/gemma4"
+}

@@ -1,0 +1,33 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "orchestra",
+  "name": "Orchestra",
+  "version": "0.1.0",
+  "description": "Runs Qwen (Strata), Gemma, Claude, Antigravity and OpenClaw as one pipeline: collect, make, review.",
+  "engines": { "orca": ">=1.4.291" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      { "id": "orchestra", "title": "Orchestra", "icon": "layers", "entry": "panel.html", "whenHidden": "keep" }
+    ],
+    "settings": [
+      { "key": "qwenAgent", "title": "Qwen (Strata) agent", "description": "Orca agent id that talks to Strata on the Windows PC.", "type": "string", "default": "qwen-code" },
+      { "key": "gemmaAgent", "title": "Gemma agent", "description": "Orca agent id that talks to Gemma on this Mac.", "type": "string", "default": "opencode" },
+      { "key": "claudeAgent", "title": "Claude agent", "type": "string", "default": "claude" },
+      { "key": "geminiAgent", "title": "Gemini agent", "type": "string", "default": "antigravity" },
+      { "key": "openclawAgent", "title": "OpenClaw agent", "type": "string", "default": "openclaw" },
+      { "key": "stepTimeoutMin", "title": "Step timeout (minutes)", "description": "Qwen with SSD offload is slow; give it room.", "type": "integer", "default": 60, "minimum": 1, "maximum": 720 }
+    ]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "agent:launch" },
+    { "kind": "terminal:read" },
+    { "kind": "notifications:show" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" }
+  ]
+}

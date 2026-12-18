@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin: 0; padding: 12px; font: 13px system-ui, sans-serif; color: var(--orca-foreground, #ddd); background: var(--orca-background, transparent); }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      textarea, select, button { width: 100%; box-sizing: border-box; font: inherit; color: inherit; border: 1px solid var(--orca-border, #555); border-radius: 6px; background: var(--orca-secondary, #2a2a2a); padding: 6px 8px; margin-bottom: 6px; }
+      textarea { min-height: 80px; resize: vertical; }
+      button { cursor: pointer; background: var(--orca-primary, #3b82f6); color: var(--orca-primary-foreground, #fff); }
+      .run { border-top: 1px solid var(--orca-border, #444); padding: 8px 0; }
+      .meta { color: var(--orca-muted-foreground, #999); font-size: 12px; }
+      .step { display: flex; gap: 6px; align-items: baseline; font-size: 12px; }
+      .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--orca-muted-foreground, #777); }
+      .running .dot { background: var(--orca-primary, #3b82f6); }
+      .done .dot { background: #22c55e; }
+      .error .dot, .cancelled .dot { background: #ef4444; }
+      .needs-you .dot { background: #f59e0b; }
+      pre { white-space: pre-wrap; max-height: 160px; overflow: auto; font-size: 11px; margin: 4px 0 0 14px; color: var(--orca-muted-foreground, #aaa); }
+      .err { color: #ef4444; }
+      .link { background: none; border: none; color: var(--orca-primary, #3b82f6); width: auto; padding: 0; margin: 0; }
+    </style>
+  </head>
+  <body>
+    <h1>Orchestra</h1>
+    <textarea id="task" placeholder="무엇을 시킬까요?"></textarea>
+    <select id="mode"></select>
+    <button id="start">시작</button>
+    <p id="msg" class="err"></p>
+    <div id="runs"></div>
+    <script>
+      'use strict'
+      const MEMBER = { qwen: 'Qwen', gemma: 'Gemma', claude: 'Claude', gemini: 'Gemini', openclaw: 'OpenClaw' }
+      const $ = (id) => document.getElementById(id)
+      let runs = []
+
+      function el(tag, cls, text) {
+        const n = document.createElement(tag)
+        if (cls) n.className = cls
+        if (text != null) n.textContent = text
+        return n
+      }
+
+      function render() {
+        const box = $('runs')
+        box.replaceChildren()
+        for (const run of runs) {
+          const r = el('div', 'run ' + run.status)
+          r.append(el('div', '', run.task))
+          r.append(el('div', 'meta', `${run.mode} · ${run.workspaceName ?? ''} · ${run.status}${run.result ? ' · ' + run.result : ''}`))
+          for (const s of run.steps) {
+            const row = el('div', 'step ' + s.status)
+            row.append(el('span', 'dot'), el('span', '', `${MEMBER[s.member] ?? s.member} · ${s.role} · ${s.status}`))
+            r.append(row)
+            if (s.preview && s.status === 'done') r.append(el('pre', '', s.preview))
+          }
+          if (run.error) r.append(el('div', 'err', run.error))
+          if (run.status === 'running') {
+            const c = el('button', 'link', '취소')
+            c.addEventListener('click', () => orca.plugin.request('orchestra.cancel', { id: run.id }))
+            r.append(c)
+          }
+          box.append(r)
+        }
+      }
+
+      orca.plugin.on('orchestra.run', (run) => {
+        runs = [run, ...runs.filter((r) => r.id !== run.id)]
+        render()
+      })
+
+      orca.plugin.request('orchestra.pipelines').then((list) => {
+        for (const p of list) {
+          const o = el('option', '', p.label + (p.localOnly ? ' 🔒' : ''))
+          o.value = p.id
+          $('mode').append(o)
+        }
+      })
+      orca.plugin.request('orchestra.runs').then((list) => { runs = list; render() })
+
+      $('start').addEventListener('click', () => {
+        $('msg').textContent = ''
+        orca.plugin.request('orchestra.start', { task: $('task').value, mode: $('mode').value }).then(
+          () => { $('task').value = '' },
+          (e) => { $('msg').textContent = e.message || e.code }
+        )
+      })
+    </script>
+  </body>
+</html>

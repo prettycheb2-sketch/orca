@@ -1,0 +1,24 @@
+# LiteLLM 게이트웨이: 로컬 모델과 OpenClaw를 하나의 OpenAI 호환 API로 묶는다.
+# 실행: litellm --config litellm/config.yaml --port 4000
+model_list:
+  - model_name: qwen            # 윈도우 Strata (느림, 배치 전용)
+    litellm_params:
+      model: openai/qwen4-35b     # Strata 모델 이름으로 바꾸기
+      api_base: os.environ/STRATA_BASE_URL
+      api_key: os.environ/STRATA_API_KEY
+      timeout: 1800
+  - model_name: gemma           # 맥 스튜디오 Gemma 4 (빠름, 라우터·비서)
+    litellm_params:
+      model: openai/gemma4        # `ollama list`의 이름으로 바꾸기
+      api_base: os.environ/GEMMA_BASE_URL
+      api_key: ollama
+      timeout: 120
+  - model_name: openclaw        # OpenClaw 게이트웨이 (GPT 무료)
+    litellm_params:
+      model: openai/openclaw      # OpenClaw /v1/models 결과로 바꾸기
+      api_base: os.environ/OPENCLAW_BASE_URL
+      api_key: os.environ/OPENCLAW_TOKEN
+      timeout: 300
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

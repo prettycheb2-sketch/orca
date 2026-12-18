@@ -1,0 +1,4 @@
+server/.env
+server/.venv/
+server/data/
+__pycache__/
