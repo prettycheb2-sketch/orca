@@ -8,11 +8,11 @@
         "baseURL": "http://localhost:1234/v1"
       },
       "models": {
-        "gemma-4-26b": {
+        "gemma-4-26b-a4b-it": {
           "name": "Gemma 4 26B"
         }
       }
     }
   },
-  "model": "lmstudio/gemma-4-26b"
+  "model": "lmstudio/gemma-4-26b-a4b-it"
 }

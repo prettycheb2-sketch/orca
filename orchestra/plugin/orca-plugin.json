@@ -6,7 +6,7 @@
   "version": "0.1.0",
   "description": "Runs Qwen (Strata), Gemma, Claude, Antigravity and OpenClaw as one pipeline: collect, make, review.",
   "engines": {
-    "orca": ">=1.4.246"
+    "orca": ">=1.4.248"
   },
   "pluginApi": 1,
   "main": "worker/main.mjs",
