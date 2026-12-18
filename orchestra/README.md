@@ -5,7 +5,7 @@
 | 멤버 | 위치 | Orca 에이전트 | 연결 |
 |---|---|---|---|
 | Qwen 4 35B | 윈도우 PC, Strata | `qwen-code` | [agents/qwen-code-strata.env](agents/qwen-code-strata.env) → Strata의 OpenAI 호환 서버 |
-| Gemma 4 | 맥 스튜디오 | `opencode` | [agents/opencode-gemma.json](agents/opencode-gemma.json) → Ollama |
+| Gemma 4 | 맥 스튜디오 | `opencode` | [agents/opencode-gemma.json](agents/opencode-gemma.json) → LM Studio (포트 1234) |
 | Claude | 맥 스튜디오 | `claude` | Claude Code 로그인 |
 | Gemini | 맥 스튜디오 | `antigravity` | Antigravity 로그인 |
 | OpenClaw (GPT 무료) | 맥 스튜디오 | `openclaw` | OpenClaw CLI |
@@ -17,11 +17,14 @@
 ```
 orchestra/
   plugin/   Orca 플러그인: 사이드바 패널에서 작업을 넣으면 파이프라인대로 에이전트를 차례로 띄운다
-  agents/   로컬 모델용 에이전트 설정 (Qwen→Strata, Gemma→Ollama)
+  agents/   로컬 모델용 에이전트 설정 (Qwen→Strata, Gemma→LM Studio)
   server/   (선택) Orca 밖에서 HTTP로 부르는 지휘 서버: LiteLLM + FastAPI + 작업 큐
 ```
 
 ## 파이프라인
+
+Gemma는 LM Studio에서 한 번에 한 요청만 받고 컨텍스트가 8192라, 긴 자료 수집은 Gemini나 Claude에 맡기는 편이 낫다. 텔레그램 봇과도 같이 쓰므로 Gemma 단계가 몰리면 기다린다.
+
 
 `plugin/worker/pipelines.mjs`에서 고치거나 새로 추가한다.
 

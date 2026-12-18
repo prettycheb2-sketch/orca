@@ -1,12 +1,18 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "ollama": {
+    "lmstudio": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "Ollama (Mac Studio)",
-      "options": { "baseURL": "http://localhost:11434/v1" },
-      "models": { "gemma4": { "name": "Gemma 4" } }
+      "name": "LM Studio (Mac Studio)",
+      "options": {
+        "baseURL": "http://localhost:1234/v1"
+      },
+      "models": {
+        "gemma-4-26b": {
+          "name": "Gemma 4 26B"
+        }
+      }
     }
   },
-  "model": "ollama/gemma4"
+  "model": "lmstudio/gemma-4-26b"
 }

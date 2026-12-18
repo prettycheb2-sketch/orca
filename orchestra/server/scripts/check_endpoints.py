@@ -14,7 +14,7 @@ load_dotenv()
 
 HTTP = {
     "qwen (Strata)": (os.getenv("STRATA_BASE_URL"), os.getenv("STRATA_API_KEY", "x")),
-    "gemma (Ollama)": (os.getenv("GEMMA_BASE_URL"), "ollama"),
+    "gemma (LM Studio)": (os.getenv("GEMMA_BASE_URL"), "lm-studio"),
     "openclaw": (os.getenv("OPENCLAW_BASE_URL"), os.getenv("OPENCLAW_TOKEN", "")),
 }
 CLI = {"claude": os.getenv("CLAUDE_CLI", "claude"), "gemini (Antigravity)": os.getenv("ANTIGRAVITY_CLI", "agy")}
