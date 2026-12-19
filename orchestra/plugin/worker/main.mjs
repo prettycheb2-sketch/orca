@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { FALLBACK_NOTE, LOCAL_ONLY, PIPELINES, outputPath, stepPrompt, waves } from './pipelines.mjs'
+import { FALLBACK_NOTE, LOCAL_ONLY, PIPELINES, ROUTES, dependencyWaves, outputPath, planSteps, stepPrompt, waves } from './pipelines.mjs'
 
 const POLL_MS = 4000
 const IDLE_GIVE_UP_MS = 120_000
@@ -90,12 +90,34 @@ export default async function activate(orca) {
     await saveRun(run)
   }
 
+  const routeFor = (settings) => (type) => {
+    const member = ROUTES[type] ?? ROUTES.simple
+    if (member !== 'qwen') return { member, fallback: member === 'gemma' ? 'openclaw' : undefined }
+    const fallback = String(settings.codingFallback ?? 'claude')
+    return settings.qwenEnabled ? { member: 'qwen', fallback } : { member: fallback }
+  }
+
   async function execute(run) {
-    const steps = PIPELINES[run.mode].steps
+    const pipeline = PIPELINES[run.mode]
+    const steps = [...pipeline.steps]
     const root = await workspacePath(run.workspaceId)
     try {
       for (const wave of waves(steps)) {
         await Promise.all(wave.map((i) => runStep(run, i, root, steps)))
+      }
+      if (pipeline.dispatch) {
+        if (!root) throw new Error('계획 분배는 이 맥의 작업공간에서만 돼요')
+        const plan = JSON.parse(readFileSync(join(root, outputPath(run.id, pipeline.dispatch.planStep, steps[pipeline.dispatch.planStep])), 'utf8').replace(/^```(?:json)?\s*|```\s*$/g, ''))
+        const { settings } = await orca.host.call('settings.get')
+        const extra = planSteps(plan, steps, pipeline.dispatch, routeFor(settings))
+        const start = steps.length
+        steps.push(...extra)
+        run.goal = String(plan.goal ?? '')
+        run.steps.push(...extra.map((s) => ({ member: s.member, role: s.role === 'task' ? `${s.type}: ${s.title}` : s.role, status: 'queued' })))
+        await saveRun(run)
+        for (const wave of dependencyWaves(steps, start)) {
+          await Promise.all(wave.map((i) => runStep(run, i, root, steps)))
+        }
       }
       run.status = 'done'
       run.result = outputPath(run.id, steps.length - 1, steps.at(-1))

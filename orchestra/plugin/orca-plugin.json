@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "orchestra",
   "name": "Orchestra",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Runs Qwen (Strata), Gemma, Claude, Antigravity and OpenClaw as one pipeline: collect, make, review.",
   "engines": {
     "orca": ">=1.4.248"
@@ -20,6 +20,30 @@
       }
     ],
     "settings": [
+      {
+        "key": "qwenEnabled",
+        "title": "Qwen coding slot on",
+        "description": "Off until Strata is connected. When off, coding tasks go to the fallback agent.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "codingFallback",
+        "title": "Coding fallback member",
+        "description": "Member that codes while Qwen is off or fails.",
+        "type": "string",
+        "enum": [
+          "claude",
+          "gemini",
+          "gemma"
+        ],
+        "enumLabels": [
+          "Claude",
+          "Gemini",
+          "Gemma"
+        ],
+        "default": "claude"
+      },
       {
         "key": "qwenAgent",
         "title": "Qwen (Strata) agent",

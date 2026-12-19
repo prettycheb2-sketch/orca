@@ -23,6 +23,8 @@ orchestra/
 
 ## 파이프라인
 
+기본 모드의 분배 규칙: `simple` → Gemma, `research`·`writing` → Gemini(Antigravity), `coding` → Qwen 슬롯. Qwen 슬롯은 Orca 설정 → Plugins → Orchestra의 **Qwen coding slot on**을 켜기 전까지 꺼져 있고, 그동안 코딩은 **Coding fallback member**(기본 Claude)가 맡는다.
+
 Gemma는 LM Studio에서 한 번에 한 요청만 받고 컨텍스트가 8192라, 긴 자료 수집은 Gemini나 Claude에 맡기는 편이 낫다. 텔레그램 봇과도 같이 쓰므로 Gemma 단계가 몰리면 기다린다.
 
 
@@ -30,6 +32,7 @@ Gemma는 LM Studio에서 한 번에 한 요청만 받고 컨텍스트가 8192라
 
 | 모드 | 흐름 |
 |---|---|
+| conductor (기본) | Gemma 접수 → Gemini 해석·프롬프트화 → Claude 계획·분배(plan.json) → 작업별 담당 실행 → Claude 취합 |
 | trio | Gemma 수집 → Gemini 제작 → Claude 검토 (Gemma가 실패하면 OpenClaw가 대신) |
 | batch | Qwen 수집(느림, 야간용) → Gemini 제작 → Claude 검토 (Qwen이 실패하면 OpenClaw가 대신) |
 | private 🔒 | Qwen 처리 → Gemma 정리 (로컬만, 외부로 안 나감) |
