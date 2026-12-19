@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkToolCall, guardConfig, wrapCommand, writeProfile } from './guard.mjs'
 import { FALLBACK_NOTE, LOCAL_ONLY, PIPELINES, ROUTES, dependencyWaves, outputPath, planSteps, stepPrompt, waves } from './pipelines.mjs'
 
 const POLL_MS = 4000
@@ -10,6 +11,37 @@ const newRunId = () => new Date().toISOString().replace(/[-:T]/g, '').slice(2, 1
 /** @type {import('orca/worker').Activate} */
 export default async function activate(orca) {
   const running = new Map()
+
+  // Guard state is cached so hooks can decide without awaiting a host call.
+  let guard = guardConfig({})
+  let profileFile = null
+  let remoteWorkspaces = new Set()
+  const refreshGuard = async () => {
+    try {
+      const { settings } = await orca.host.call('settings.get')
+      guard = guardConfig(settings)
+      profileFile = process.platform === 'darwin' && guard.on ? writeProfile(guard) : null
+      const { workspaces } = await orca.host.call('workspace.list')
+      remoteWorkspaces = new Set(workspaces.filter((w) => w.hostId && w.hostId !== 'local').map((w) => w.id))
+    } catch (e) {
+      orca.log(`guard refresh failed: ${e?.message ?? e}`)
+    }
+  }
+  await refreshGuard()
+  setInterval(refreshGuard, 60_000).unref?.()
+  orca.settings.onDidChange?.(() => refreshGuard())
+
+  orca.hooks.on('agent.launch.before', (event, next) => {
+    if (!guard.on || !profileFile) return next(event)
+    if (event.workspaceId && remoteWorkspaces.has(event.workspaceId)) return next(event)
+    return next({ ...event, command: wrapCommand(event.command, profileFile) })
+  })
+
+  orca.hooks.on('agent.tool.before', (event) => {
+    if (!guard.on) return
+    const reason = checkToolCall(guard, event.tool, event.input)
+    if (reason) return { deny: reason }
+  })
 
   const agentFor = async (member) => String((await orca.settings.get(`${member}Agent`)) ?? member)
 

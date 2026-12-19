@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "orchestra",
   "name": "Orchestra",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Runs Qwen (Strata), Gemma, Claude, Antigravity and OpenClaw as one pipeline: collect, make, review.",
   "engines": {
     "orca": ">=1.4.248"
@@ -20,6 +20,37 @@
       }
     ],
     "settings": [
+      {
+        "key": "guardEnabled",
+        "title": "Guard on",
+        "description": "Keep every agent away from passwords, messaging apps and personal documents (macOS sandbox for all agents, tool checks for Claude Code).",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "protectedDirs",
+        "title": "Protected folders",
+        "description": "One per line, relative to your home folder or absolute. Empty uses the built-in list.",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "protectedNames",
+        "title": "Protected file names",
+        "description": "One per line; any path containing one is blocked. Empty uses the built-in list (가족관계, 주민등록, 비밀번호, password, .env ...).",
+        "type": "string",
+        "multiline": true,
+        "default": ""
+      },
+      {
+        "key": "allowedSecretFiles",
+        "title": "Secret files your tools may read",
+        "description": "One per line, e.g. assistant/.env for 비서조개's weather and place tools.",
+        "type": "string",
+        "multiline": true,
+        "default": "assistant/.env"
+      },
       {
         "key": "qwenEnabled",
         "title": "Qwen coding slot on",
@@ -84,6 +115,16 @@
         "default": 60,
         "minimum": 1,
         "maximum": 720
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "deny"
+      },
+      {
+        "event": "agent.tool.before",
+        "onError": "pass"
       }
     ]
   },

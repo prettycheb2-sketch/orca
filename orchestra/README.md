@@ -52,6 +52,15 @@ OpenClaw는 GPT 무료 사용량으로 돌기 때문에 Qwen·Gemma를 보완하
    터미널에서는 `orca plugin dev load orchestra/plugin` (승인 지문이 나오면 `--approve <지문>`로 다시 실행).
 5. 작업공간을 하나 열고 오른쪽 사이드바의 **Orchestra** 패널에서 작업 입력 → 모드 선택 → 시작.
 
+## 안전장치 (Guard)
+
+Orca가 띄우는 모든 에이전트(Claude, Antigravity, OpenCode/Gemma, OpenClaw, Qwen Code)를 맥의 `sandbox-exec`로 감싸서 실행한다. 프로필은 `~/.orchestra-guard/agent.sb`에 자동으로 만들어진다.
+
+- **막는 것**: 메시지·메일·키체인·비밀번호 관리자·SSH 키 폴더, 이름에 가족관계·주민등록·등본·여권·통장·비밀번호·password·`.env`가 들어간 파일, 메시지·메일·카카오톡·텔레그램 앱으로 보내는 AppleEvent.
+- **Claude Code는 한 번 더**: 도구 호출마다 위 경로와 메시지 보내기·비밀번호 조회 명령을 검사해 거부한다.
+- **허용하는 것**: 그 외 학술 파일, 봇 파일 등은 자동으로 고칠 수 있다. 도구가 꼭 읽어야 하는 비밀 파일은 설정의 *Secret files your tools may read*에 적는다(기본 `assistant/.env`).
+- 목록은 Orca 설정 → Plugins → Orchestra에서 바꾼다.
+
 ## 브라우저 (ego)
 
 맥 스튜디오에 [ego(lite)](https://lite.ego.app/)를 설치하고 ego-browser 스킬을 Claude Code·Antigravity 스킬 폴더에 넣으면, 파이프라인 안의 에이전트가 각자 격리된 Space에서 로그인된 브라우저를 쓴다. 결제·삭제·외부 발송은 에이전트가 사람에게 묻도록 둔다.
