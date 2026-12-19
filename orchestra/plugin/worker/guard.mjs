@@ -18,8 +18,38 @@ export const DEFAULT_PROTECTED_DIRS = [
   '.gnupg',
   '.password-store',
   '.aws',
-  'Library/Application Support/AddressBook'
+  'Library/Application Support/AddressBook',
+  'Pictures',
+  'Documents',
+  'Desktop',
+  'Downloads',
+  'Library/Mobile Documents',
+  'Library/Safari',
+  'Library/Application Support/Google/Chrome',
+  'Library/Application Support/Vivaldi',
+  'Library/Application Support/discord',
+  'Library/Containers/com.kakao.KakaoTalkMac',
+  'Library/Group Containers/6N38VWS5BX.ru.keepcoder.Telegram'
 ]
+
+// Readable, but agents may not change them: the guard itself, shell start-up, login items, AI settings.
+export const DEFAULT_WRITE_PROTECTED = [
+  '.orchestra-guard',
+  '.zshrc',
+  '.zprofile',
+  '.zshenv',
+  '.bash_profile',
+  '.bashrc',
+  '.profile',
+  'Library/LaunchAgents',
+  '.claude/settings.json',
+  '.config/opencode/opencode.json',
+  '.openclaw/openclaw.json',
+  'orca/orchestra/plugin'
+]
+
+// Apps agents may still script (calendar and reminders tools). Every other AppleEvent is refused.
+const APPLEEVENT_ALLOW = ['com.apple.iCal', 'com.apple.reminders']
 
 // File or folder names that mark passwords or personal documents.
 export const DEFAULT_PROTECTED_NAMES = [
@@ -41,19 +71,6 @@ export const DEFAULT_PROTECTED_NAMES = [
   '.env'
 ]
 
-// Apps an agent must never drive to send messages.
-const MESSAGING_APPS = [
-  'com.apple.MobileSMS',
-  'com.apple.mail',
-  'com.apple.FaceTime',
-  'ru.keepcoder.Telegram',
-  'org.telegram.desktop',
-  'com.kakao.KakaoTalkMac',
-  'com.tinyspeck.slackmacgap',
-  'com.hnc.Discord',
-  'net.whatsapp.WhatsApp'
-]
-
 const SEND_COMMAND = /\b(osascript|shortcuts\s+run)\b[\s\S]*\b(Messages|Mail|send|KakaoTalk|Telegram)\b|\bimessage\b|\bsendmail\b|\bmail\s+-s\b|\bmsmtp\b|\bsecurity\s+(find|dump|export)-/i
 
 const lines = (v, fallback) => {
@@ -66,21 +83,30 @@ export function guardConfig(settings) {
     on: settings.guardEnabled !== false,
     dirs: lines(settings.protectedDirs, DEFAULT_PROTECTED_DIRS).map((d) => (d.startsWith('/') ? d : join(HOME, d))),
     names: lines(settings.protectedNames, DEFAULT_PROTECTED_NAMES),
-    allowFiles: lines(settings.allowedSecretFiles, []).map((f) => (f.startsWith('/') ? f : join(HOME, f)))
+    allowFiles: lines(settings.allowedSecretFiles, []).map((f) => (f.startsWith('/') ? f : join(HOME, f))),
+    writeProtected: DEFAULT_WRITE_PROTECTED.map((d) => join(HOME, d))
   }
 }
 
 const sbString = (s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
 const reEscape = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 
+// Korean file names can reach the disk decomposed (NFD), so match both forms.
+const bothForms = (n) => [...new Set([n.normalize('NFC'), n.normalize('NFD')])]
+
 export function sandboxProfile(cfg) {
-  const names = cfg.names.map(reEscape).join('|')
+  const names = cfg.names.flatMap(bothForms).map(reEscape).join('|')
   return [
     '(version 1)',
     '(allow default)',
     ...cfg.dirs.map((d) => `(deny file-read* file-write* (subpath ${sbString(d)}))`),
     names ? `(deny file-read* file-write* (regex #"(${names.replace(/"/g, '\\"')})"))` : '',
-    ...MESSAGING_APPS.map((id) => `(deny appleevent-send (appleevent-destination ${sbString(id)}))`),
+    ...cfg.writeProtected.map((d) => `(deny file-write* (subpath ${sbString(d)}))`),
+    // No side doors out of the sandbox: opening apps or loading login jobs.
+    '(deny lsopen)',
+    '(deny process-exec (literal "/bin/launchctl"))',
+    '(deny appleevent-send)',
+    ...APPLEEVENT_ALLOW.map((id) => `(allow appleevent-send (appleevent-destination ${sbString(id)}))`),
     // Files a tool of yours must read (e.g. a bot's own .env) stay readable; nothing else in the lists is.
     ...cfg.allowFiles.map((f) => `(allow file-read* (literal ${sbString(f)}))`)
   ]
@@ -120,11 +146,14 @@ export function checkToolCall(cfg, tool, input) {
   const text = fields.join('\n')
   if (!text) return null
   const allowed = cfg.allowFiles.some((f) => text.includes(f) || text.includes(f.replace(HOME, '~')))
+  if (/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(tool)) {
+    for (const d of cfg.writeProtected) if (text.includes(d)) return `이 파일은 AI가 고칠 수 없어요: ${d.replace(HOME, '~')}`
+  }
   for (const d of [...cfg.dirs, join(HOME, 'Library/Keychains')]) {
     if (text.includes(d) || text.includes(d.replace(HOME, '~'))) return `보호 폴더라 접근할 수 없어요: ${d.replace(HOME, '~')}`
   }
   if (!allowed) {
-    for (const n of cfg.names) {
+    for (const n of cfg.names.flatMap(bothForms)) {
       if (nameRe(n).test(text)) return `개인정보·비밀번호로 보이는 파일이라 접근할 수 없어요 (${n})`
     }
   }

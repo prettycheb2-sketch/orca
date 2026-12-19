@@ -3,7 +3,7 @@
   "execution": "trusted-worker",
   "id": "orchestra",
   "name": "Orchestra",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Runs Qwen (Strata), Gemma, Claude, Antigravity and OpenClaw as one pipeline: collect, make, review.",
   "engines": {
     "orca": ">=1.4.248"
@@ -46,10 +46,10 @@
       {
         "key": "allowedSecretFiles",
         "title": "Secret files your tools may read",
-        "description": "One per line, e.g. assistant/.env for 비서조개's weather and place tools.",
+        "description": "One per line. Every agent can read these, so list only low-risk keys (e.g. a weather/place key file), never a bot token.",
         "type": "string",
         "multiline": true,
-        "default": "assistant/.env"
+        "default": ""
       },
       {
         "key": "qwenEnabled",

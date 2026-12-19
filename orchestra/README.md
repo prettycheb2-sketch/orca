@@ -58,7 +58,8 @@ Orca가 띄우는 모든 에이전트(Claude, Antigravity, OpenCode/Gemma, OpenC
 
 - **막는 것**: 메시지·메일·키체인·비밀번호 관리자·SSH 키 폴더, 이름에 가족관계·주민등록·등본·여권·통장·비밀번호·password·`.env`가 들어간 파일, 메시지·메일·카카오톡·텔레그램 앱으로 보내는 AppleEvent.
 - **Claude Code는 한 번 더**: 도구 호출마다 위 경로와 메시지 보내기·비밀번호 조회 명령을 검사해 거부한다.
-- **허용하는 것**: 그 외 학술 파일, 봇 파일 등은 자동으로 고칠 수 있다. 도구가 꼭 읽어야 하는 비밀 파일은 설정의 *Secret files your tools may read*에 적는다(기본 `assistant/.env`).
+- **문서·데스크탑·다운로드·iCloud Drive·사진 폴더 전체**도 기본으로 막는다. 학술 파일은 `~/orchestra-workspace/자료`로 옮겨서 쓴다.
+- **허용하는 것**: 작업공간의 `자료`·`결과`, 봇 코드 등 업무 파일은 자동으로 고칠 수 있다. 도구가 꼭 읽어야 하는 비밀 파일은 설정의 *Secret files your tools may read*에 적는다(기본은 비어 있음. 모든 에이전트가 읽을 수 있으니 날씨·장소 키처럼 위험이 낮은 키 파일만, 봇 토큰은 절대 넣지 않는다).
 - 목록은 Orca 설정 → Plugins → Orchestra에서 바꾼다.
 
 ## 브라우저 (ego)
