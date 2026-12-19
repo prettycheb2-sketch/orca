@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { FALLBACK_NOTE, LOCAL_ONLY, PIPELINES, outputPath, stepPrompt, waves } from './pipelines.mjs'
 
 const POLL_MS = 4000
+const IDLE_GIVE_UP_MS = 120_000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const newRunId = () => new Date().toISOString().replace(/[-:T]/g, '').slice(2, 12) + Math.random().toString(36).slice(2, 5)
 
@@ -57,6 +58,8 @@ export default async function activate(orca) {
     const timeoutMs = Number((await orca.settings.get('stepTimeoutMin')) ?? 60) * 60_000
     const file = root ? join(root, outputPath(run.id, index, step)) : null
     let sawWorking = false
+    let idleSince = null
+    const canFallBack = member === step.member && Boolean(step.fallback)
     while (Date.now() - rec.startedAt < timeoutMs) {
       if (run.cancelled) throw new Error('cancelled')
       await sleep(POLL_MS)
@@ -72,6 +75,11 @@ export default async function activate(orca) {
         rec.preview = lines.join('\n').slice(-1500)
         break
       }
+      // Idle without saving (e.g. its model server is off): give up early only when a fallback can take over.
+      if (canFallBack && file && idle && !existsSync(file)) {
+        idleSince ??= Date.now()
+        if (Date.now() - idleSince > IDLE_GIVE_UP_MS) break
+      } else idleSince = null
       if (state === 'blocked') {
         rec.status = 'needs-you'
         await saveRun(run)
