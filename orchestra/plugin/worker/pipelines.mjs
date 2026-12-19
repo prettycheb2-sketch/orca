@@ -21,9 +21,9 @@ export const PIPELINES = {
     ]
   },
   private: {
-    label: '개인정보 (로컬만: Qwen 처리 → Gemma 정리)',
+    label: '개인정보 (로컬만: Qwen 처리 → Gemma 정리, Qwen이 꺼져 있으면 Gemma가 대신)',
     steps: [
-      { member: 'qwen', role: 'process', reads: [] },
+      { member: 'qwen', role: 'process', reads: [], fallback: 'gemma' },
       { member: 'gemma', role: 'tidy', reads: [0] }
     ]
   },
