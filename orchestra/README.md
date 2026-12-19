@@ -30,10 +30,13 @@ Gemma는 LM Studio에서 한 번에 한 요청만 받고 컨텍스트가 8192라
 
 | 모드 | 흐름 |
 |---|---|
-| trio | Gemma 수집 → Gemini 제작 → Claude 검토 |
-| batch | Qwen 수집(느림, 야간용) → Gemini 제작 → Claude 검토 |
+| trio | Gemma 수집 → Gemini 제작 → Claude 검토 (Gemma가 실패하면 OpenClaw가 대신) |
+| batch | Qwen 수집(느림, 야간용) → Gemini 제작 → Claude 검토 (Qwen이 실패하면 OpenClaw가 대신) |
 | private 🔒 | Qwen 처리 → Gemma 정리 (로컬만, 외부로 안 나감) |
-| cross | Gemini·OpenClaw·Gemma 동시 답변 → Claude 비교 |
+| local | Gemma 처리 → OpenClaw가 틀린 부분만 짧게 고침 |
+| cross | Gemini·Gemma 동시 답변 → Claude 비교 |
+
+OpenClaw는 GPT 무료 사용량으로 돌기 때문에 Qwen·Gemma를 보완하고 고치는 역할만 맡는다. 독립 답변이나 긴 작업에는 쓰지 않는다.
 
 단계마다 에이전트는 `.orchestra/<실행ID>/<순번>-<멤버>-<역할>.md`에 결과를 저장하고, 다음 단계는 그 파일을 읽는다. 파일이 생기고 에이전트가 쉬는 상태가 되면 다음 단계로 넘어간다.
 

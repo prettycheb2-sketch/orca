@@ -7,7 +7,7 @@ export const PIPELINES = {
   trio: {
     label: '3단 협업 (Gemma 수집 → Gemini 제작 → Claude 검토)',
     steps: [
-      { member: 'gemma', role: 'collect', reads: [] },
+      { member: 'gemma', role: 'collect', reads: [], fallback: 'openclaw' },
       { member: 'gemini', role: 'make', reads: [0] },
       { member: 'claude', role: 'review', reads: [0, 1] }
     ]
@@ -15,7 +15,7 @@ export const PIPELINES = {
   batch: {
     label: '야간 배치 (Qwen 수집 → Gemini 제작 → Claude 검토)',
     steps: [
-      { member: 'qwen', role: 'collect', reads: [] },
+      { member: 'qwen', role: 'collect', reads: [], fallback: 'openclaw' },
       { member: 'gemini', role: 'make', reads: [0] },
       { member: 'claude', role: 'review', reads: [0, 1] }
     ]
@@ -27,13 +27,19 @@ export const PIPELINES = {
       { member: 'gemma', role: 'tidy', reads: [0] }
     ]
   },
+  local: {
+    label: '로컬 + 보수 (Gemma 처리 → OpenClaw가 틀린 부분만 고침)',
+    steps: [
+      { member: 'gemma', role: 'process', reads: [] },
+      { member: 'openclaw', role: 'fix', reads: [0] }
+    ]
+  },
   cross: {
-    label: '교차 검증 (Gemini·OpenClaw·Gemma 동시 → Claude 비교)',
+    label: '교차 검증 (Gemini·Gemma 동시 → Claude 비교)',
     steps: [
       { member: 'gemini', role: 'answer', reads: [], parallel: 'a' },
-      { member: 'openclaw', role: 'answer', reads: [], parallel: 'a' },
       { member: 'gemma', role: 'answer', reads: [], parallel: 'a' },
-      { member: 'claude', role: 'compare', reads: [0, 1, 2] }
+      { member: 'claude', role: 'compare', reads: [0, 1] }
     ]
   }
 }
@@ -44,6 +50,7 @@ const ROLE_TEXT = {
   review: '최종 검토 담당이다. 초안의 사실 오류, 빠진 점, 품질 문제를 고쳐 최종본을 만들어라.',
   process: '로컬 처리 담당이다. 외부 서비스로 내용을 보내지 말고 작업을 처리해라.',
   tidy: '정리 담당이다. 앞 단계 결과를 읽기 쉽게 정리해라. 외부로 보내지 마라.',
+  fix: '보수 담당이다. 앞 단계 결과에서 틀리거나 빠진 부분만 짧게 고쳐라. 전체를 다시 쓰지 말고, 원문은 그대로 두고 고친 곳만 바꾼 최종본을 저장해라. 웹 검색이나 긴 설명은 하지 마라.',
   answer: '독립 답변자다. 다른 AI의 답을 보지 말고 스스로 답해라.',
   compare: '비교 담당이다. 여러 AI의 답을 읽고 공통점, 차이, 가장 믿을 만한 답을 정리해라.'
 }
@@ -65,6 +72,9 @@ export function stepPrompt({ runId, task, steps, index }) {
     `결과 전체를 \`${outputPath(runId, index, step)}\` 파일에 마크다운으로 저장하고, 저장했으면 그 단계는 끝이다. 다른 파일은 고치지 마라.`
   ].join('\n')
 }
+
+// OpenClaw runs on a free GPT quota: it only patches or stands in for the local models.
+export const FALLBACK_NOTE = '앞서 로컬 모델이 이 단계를 끝내지 못해 대신 맡았다. 꼭 필요한 만큼만 짧게 해라.'
 
 // Group consecutive steps sharing a `parallel` key so they launch together.
 export function waves(steps) {

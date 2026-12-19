@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { LOCAL_ONLY, PIPELINES, outputPath, stepPrompt, waves } from './pipelines.mjs'
+import { FALLBACK_NOTE, LOCAL_ONLY, PIPELINES, outputPath, stepPrompt, waves } from './pipelines.mjs'
 
 const POLL_MS = 4000
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -32,10 +32,24 @@ export default async function activate(orca) {
   }
 
   async function runStep(run, index, root, steps) {
+    try {
+      await attemptStep(run, index, root, steps, steps[index].member)
+    } catch (e) {
+      const fb = steps[index].fallback
+      if (!fb || run.cancelled) throw e
+      run.steps[index].note = `${steps[index].member} 실패 → ${fb}가 대신함: ${String(e?.message ?? e)}`
+      await attemptStep(run, index, root, steps, fb)
+    }
+  }
+
+  async function attemptStep(run, index, root, steps, member) {
     const step = steps[index]
     const rec = run.steps[index]
-    const agent = await agentFor(step.member)
-    const prompt = stepPrompt({ runId: run.id, task: run.task, steps, index })
+    delete rec.preview
+    const agent = await agentFor(member)
+    const base = stepPrompt({ runId: run.id, task: run.task, steps, index })
+    const prompt = member === step.member ? base : `${FALLBACK_NOTE}\n\n${base}`
+    rec.member = member
     const { terminalId } = await orca.host.call('agent.launch', { workspaceId: run.workspaceId, agent, prompt })
     Object.assign(rec, { status: 'running', agent, terminalId, startedAt: Date.now() })
     await saveRun(run)
