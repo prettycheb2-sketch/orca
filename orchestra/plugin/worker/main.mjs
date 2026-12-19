@@ -76,7 +76,7 @@ export default async function activate(orca) {
         break
       }
       // Idle without saving (e.g. its model server is off): give up early only when a fallback can take over.
-      if (canFallBack && file && idle && !existsSync(file)) {
+      if (canFallBack && file && (idle || state === null) && !existsSync(file)) {
         idleSince ??= Date.now()
         if (Date.now() - idleSince > IDLE_GIVE_UP_MS) break
       } else idleSince = null
