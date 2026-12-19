@@ -47,7 +47,7 @@ export default async function activate(orca) {
     const rec = run.steps[index]
     delete rec.preview
     const agent = await agentFor(member)
-    const base = stepPrompt({ runId: run.id, task: run.task, steps, index })
+    const base = stepPrompt({ runId: run.id, task: run.task, steps, index, root })
     const prompt = member === step.member ? base : `${FALLBACK_NOTE}\n\n${base}`
     rec.member = member
     const { terminalId } = await orca.host.call('agent.launch', { workspaceId: run.workspaceId, agent, prompt })

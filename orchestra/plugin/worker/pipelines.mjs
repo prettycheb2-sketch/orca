@@ -59,9 +59,11 @@ export function outputPath(runId, index, step) {
   return `.orchestra/${runId}/${index}-${step.member}-${step.role}.md`
 }
 
-export function stepPrompt({ runId, task, steps, index }) {
+export function stepPrompt({ runId, task, steps, index, root }) {
   const step = steps[index]
-  const inputs = step.reads.map((i) => `- ${outputPath(runId, i, steps[i])}`).join('\n')
+  // Absolute when known: agents like OpenClaw run in their own folder, not the workspace.
+  const at = (i) => (root ? `${root}/` : '') + outputPath(runId, i, steps[i])
+  const inputs = step.reads.map((i) => `- ${at(i)}`).join('\n')
   return [
     `[오케스트라 ${runId} · ${index + 1}/${steps.length} · ${step.role}]`,
     ROLE_TEXT[step.role],
@@ -69,7 +71,7 @@ export function stepPrompt({ runId, task, steps, index }) {
     `작업: ${task}`,
     inputs ? `\n먼저 아래 파일을 읽어라:\n${inputs}` : '',
     '',
-    `결과 전체를 \`${outputPath(runId, index, step)}\` 파일에 마크다운으로 저장하고, 저장했으면 그 단계는 끝이다. 다른 파일은 고치지 마라.`
+    `결과 전체를 \`${at(index)}\` 파일에 마크다운으로 저장하고, 저장했으면 그 단계는 끝이다. 다른 파일은 고치지 마라.`
   ].join('\n')
 }
 
