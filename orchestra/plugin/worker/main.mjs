@@ -85,6 +85,8 @@ export default async function activate(orca) {
         await saveRun(run)
       }
     }
+    // Close the finished agent's terminal so runs don't pile up tabs.
+    orca.host.call('terminal.close', { terminalId }).catch(() => {})
     if (!rec.preview) throw new Error(`${step.member} timed out or wrote no ${outputPath(run.id, index, step)}`)
     Object.assign(rec, { status: 'done', endedAt: Date.now() })
     await saveRun(run)

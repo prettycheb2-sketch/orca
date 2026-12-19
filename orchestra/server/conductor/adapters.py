@@ -46,8 +46,8 @@ async def ask_claude(prompt: str, timeout: float = 900) -> str:
 
 
 async def ask_gemini(prompt: str, timeout: float = 900) -> str:
-    """Antigravity CLI. 비대화형 실행 옵션은 설치 후 `agy --help`로 확인해 맞춘다."""
-    return await _run_cli([os.getenv("ANTIGRAVITY_CLI", "agy"), "-p"], prompt, timeout)
+    """Antigravity CLI (구독 로그인). agy는 stdin을 읽지 않으므로 `-p=<프롬프트>`로 넘긴다."""
+    return await _run_cli([os.getenv("ANTIGRAVITY_CLI", "agy"), f"-p={prompt}"], "", timeout)
 
 
 async def ask(member: str, prompt: str, system: str | None = None) -> str:

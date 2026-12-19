@@ -66,8 +66,8 @@ const ROLE_TEXT = {
   interpret: '해석 담당이다. 접수 내용을 바탕으로 한국어 뉘앙스와 숨은 의도를 분석하고, 다른 AI가 그대로 실행할 수 있는 명확한 작업 프롬프트로 바꿔라. 목표, 산출물, 조건, 성공 기준을 적어라.',
   plan: `계획·분배 담당이다. 작업 프롬프트를 읽고 실행 계획을 세워 작은 작업으로 나눠라. 각 작업의 type은 하나만 고른다: simple(요약·분류·짧은 답 등 간단한 일), research(웹 검색·자료 조사), writing(블로그·긴 글 작성), coding(코드 작성·수정). 결과는 아래 JSON 형식 그대로 저장하고 다른 말은 쓰지 마라.
 {"goal":"한 줄 목표","tasks":[{"id":"t1","type":"simple","title":"짧은 제목","instruction":"담당 AI가 그대로 따를 구체적 지시","dependsOn":[]}]}
-작업은 2~6개, dependsOn에는 먼저 끝나야 하는 작업 id를 넣어라.`,
-  task: '실행 담당이다. 아래 지시만 수행해라.',
+작업은 2~6개, dependsOn에는 먼저 끝나야 하는 작업 id를 넣어라. simple은 짧은 입력만 다루는 일에만 쓴다(Gemma는 한 번에 짧은 글만 읽는다). 앞 작업의 긴 결과를 다듬거나 고치는 일은 writing으로 해라. research는 핵심 출처 3~5개로 좁혀 지시해라.`,
+  task: '실행 담당이다. 아래 지시만 수행해라. 웹 검색이 필요하면 핵심 출처 3~5개만 보고 10분 안에 끝내라.',
   integrate: '취합 담당이다. 계획과 각 작업 결과를 읽고, 사용자에게 줄 최종 결과를 한국어로 정리해라. 빠지거나 틀린 부분은 직접 고치고, 무엇을 누가 했는지 맨 끝에 한 줄로 적어라.',
   collect: '자료 수집 담당이다. 이 작업에 필요한 자료, 사실, 참고할 파일을 모아 정리해라. 결론이나 완성본은 만들지 마라.',
   make: '제작 담당이다. 앞 단계 자료를 바탕으로 결과물을 만들어라.',
@@ -107,16 +107,19 @@ export function planSteps(plan, staticSteps, dispatch, routeFor) {
   const base = staticSteps.length
   const indexOf = new Map(tasks.map((t, i) => [String(t.id), base + i]))
   const taskSteps = tasks.map((t) => {
-    const { member, fallback } = routeFor(String(t.type))
-    const deps = (Array.isArray(t.dependsOn) ? t.dependsOn : []).map((d) => indexOf.get(String(d))).filter((i) => i !== undefined)
+    const deps0 = Array.isArray(t.dependsOn) ? t.dependsOn : []
+    // Gemma's 8k context can't take earlier long outputs, so a simple task that reads others goes to writing.
+    const type = String(t.type) === 'simple' && deps0.length ? 'writing' : String(t.type)
+    const { member, fallback } = routeFor(type)
+    const deps = deps0.map((d) => indexOf.get(String(d))).filter((i) => i !== undefined)
     return {
       member,
       fallback,
       role: 'task',
       taskId: String(t.id),
-      file: `tasks/${String(t.id).replace(/[^\w-]/g, '')}-${String(t.type).replace(/[^\w-]/g, '')}.md`,
+      file: `tasks/${String(t.id).replace(/[^\w-]/g, '')}.md`,
       title: String(t.title ?? t.id),
-      type: String(t.type),
+      type,
       instruction: String(t.instruction ?? ''),
       reads: deps,
       after: deps
