@@ -43,6 +43,38 @@ def read_json(path, default):
         return default
 
 
+def allow_shutdown():
+    """Turn on this process's SeShutdownPrivilege, which Windows asks for before sleep. Accounts have it, switched off."""
+    from ctypes import wintypes as w
+
+    class Privileges(ctypes.Structure):  # TOKEN_PRIVILEGES with one entry
+        _fields_ = [("count", w.DWORD), ("luid_low", w.DWORD), ("luid_high", w.LONG), ("attributes", w.DWORD)]
+
+    kernel, advapi = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel.GetCurrentProcess.restype = w.HANDLE
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    advapi.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    advapi.LookupPrivilegeValueW.argtypes = [w.LPCWSTR, w.LPCWSTR, ctypes.c_void_p]
+    advapi.AdjustTokenPrivileges.argtypes = [w.HANDLE, w.BOOL, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    token = w.HANDLE()
+    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), 0x28, ctypes.byref(token)):  # ADJUST_PRIVILEGES | QUERY
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        new = Privileges(1, 0, 0, 2)  # SE_PRIVILEGE_ENABLED
+        if not advapi.LookupPrivilegeValueW(None, "SeShutdownPrivilege", ctypes.byref(new, 4)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        # Succeeds even when nothing was granted, so the error code has to be 0 as well.
+        if not advapi.AdjustTokenPrivileges(token, False, ctypes.byref(new), 0, None, None) or ctypes.get_last_error():
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel.CloseHandle(token)
+
+
+class Server(ThreadingHTTPServer):
+    # On Windows address reuse lets a second copy (boot task and sign-in shortcut) share the port. It has to fail there.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class PC:
     """Sleep, shutdown and keep-awake for the Windows PC this app runs on."""
     KEEP_AWAKE = 30 * 60
@@ -67,8 +99,11 @@ class PC:
             time.sleep(30)
 
     def sleep(self):
+        allow_shutdown()
+        suspend = ctypes.WinDLL("powrprof").SetSuspendState
+        suspend.argtypes, suspend.restype = [ctypes.c_ubyte] * 3, ctypes.c_ubyte
         # hibernate=False, force=False, disable wake events=False
-        if not ctypes.windll.powrprof.SetSuspendState(False, False, False):
+        if not suspend(False, False, False):
             raise RuntimeError("PC를 절전으로 바꾸지 못했어요.")
 
     def shutdown(self):
@@ -442,7 +477,7 @@ def main():
         sys.exit("config.json이 없어요. config.example.json을 복사해서 채워 주세요.")
     muse = Muse(config, HERE / "data")
     pc = PC(muse)
-    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), make_handler(muse, pc))
+    server = Server(("127.0.0.1", config["port"]), make_handler(muse, pc))
     if sys.platform == "win32":
         threading.Thread(target=pc.keep_awake, daemon=True).start()
     if muse.settings["autostart"] and muse.probe() == "off":

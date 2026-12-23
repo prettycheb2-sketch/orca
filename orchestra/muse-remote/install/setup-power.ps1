@@ -1,7 +1,7 @@
 # Run once as administrator. Lets the remote answer after a cold boot, before anyone signs in:
 # keeps Tailscale connected without a session and starts the remote at boot as the current user.
 # Undo: run with -Remove.
-param([Parameter(Mandatory)][string]$Python, [switch]$Remove)
+param([string]$Python, [switch]$Remove)
 #Requires -RunAsAdministrator
 $ErrorActionPreference = 'Stop'
 $tailscale = "$env:ProgramFiles\Tailscale\tailscale.exe"
@@ -10,7 +10,7 @@ if ($Remove) {
   Unregister-ScheduledTask -TaskName MuseRemoteBoot -Confirm:$false
   exit
 }
-if (-not (Test-Path -LiteralPath $Python)) { throw "Python not found: $Python" }
+if (-not $Python -or -not (Test-Path -LiteralPath $Python)) { throw "Python not found: $Python" }
 $app = Split-Path -Parent $PSScriptRoot
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
 & $tailscale set --unattended=true
