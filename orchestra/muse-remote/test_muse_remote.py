@@ -59,7 +59,7 @@ def make(home, port=None):
     config.update(port=port or free_port(), allowed_logins=["me@example.com"], allowed_hosts=["pc.ts.net"],
                   strata=[script(home / "strata", FAKE_STRATA.format(py=sys.executable, home=str(home), port=muse_port))],
                   nvidia_smi=script(home / "smi", FAKE_SMI), muse_url=f"http://127.0.0.1:{muse_port}",
-                  run_defaults=str(home / "run-defaults.json"), launch_dir=str(home / "launch"), sampling_supported=True,
+                  run_defaults=str(home / "run-defaults.json"), launch_dir=str(home), sampling_supported=True,
                   power_request_file=str(home / "missing" / "limit.txt"))
     muse = muse_remote.Muse(config, home / "data", start_timeout=20)
     server = ThreadingHTTPServer(("127.0.0.1", config["port"]), muse_remote.make_handler(muse))
@@ -118,11 +118,17 @@ class Remote(unittest.TestCase):
         args = self.calls()[-1]
         self.assertIn("GLIMMER_VRAM_GIB=12", args)
         self.assertEqual(args[args.index("--save-preset") + 1], "MuseRemoteQ4")
-        self.assertEqual(json.loads((self.home / "launch" / "museremoteq4.json").read_text()), {"sampling": {"temperature": 0.4}})
+        self.assertEqual(json.loads((self.home / "museremoteq4.json").read_text()), {"sampling": {"temperature": 0.4}})
         self.assertEqual(args[args.index("--context") + 1], "32k")
         self.assertIn("idle-unload=1800", args)
         self.assertEqual(json.loads((self.home / "run-defaults.json").read_text()),
                          {"aliases": ["keep"], "sampling": {"top_p": 0.9}, "reasoning_budget_tokens": 1024})
+        self.call("POST", "/api/settings", {"settings": {"idle_min": 0, "temperature": None, "vram_mib": 0}, "restart": True})
+        self.wait()
+        args = self.calls()[-1]
+        self.assertIn("idle-unload=0", args)
+        self.assertNotIn("GLIMMER_VRAM_GIB", " ".join(args))
+        self.assertEqual(json.loads((self.home / "museremoteq4.json").read_text()), {"sampling": {}})
         self.assertEqual(muse_remote.Muse(self.muse.config, self.home / "data").settings["model"], "Q4")
 
     def test_bad_settings_are_refused(self):

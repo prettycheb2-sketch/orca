@@ -171,12 +171,15 @@ class Muse:
     def launch_args(self, s):
         model = self.models[s["model"]]
         args = ["launch", "--preset", self.config["preset"], *model["args"], "--context", f"{s['context']}k"]
-        # Starting from the base preset keeps its access key; the name gives each model its own run config.
+        # Strata refuses to start another model under a launch name that is taken, so each model has its own.
+        # The key still comes from the base preset.
         if self.launch_name(s["model"]) != self.config["preset"]:
             args += ["--save-preset", self.launch_name(s["model"])]
         if s["vram_mib"]:
-            # Muse Glimmer ignores --vram-reserve-mib.
+            # The Muse engine ignores --vram-reserve-mib; this is its own budget setting. Without the second one
+            # it fills whatever memory is still free with faster copies of the weights and goes over the budget.
             args += ["--set", f"GLIMMER_VRAM_GIB={s['vram_mib'] / 1024:g}", "--set", "GLIMMER_DISABLE_IQ_REPACK=1"]
+        # Always sent: Strata keeps the last value for this launch name, so 0 has to be said too.
         args += ["--set", f"idle-unload={s['idle_min'] * 60}"]
         return [*args, "--restart", "--yes", "--no-tui"]
 
@@ -209,7 +212,8 @@ class Muse:
             sampling.pop("temperature", None)
         else:
             sampling["temperature"] = s["temperature"]
-        write_json(path, data)
+        # Written in place: the file holds the access key and keeps its permissions this way.
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
     def set_power(self, watts):
         """Ask the elevated scheduled task to set the limit. 0 = the card's default."""
@@ -252,6 +256,7 @@ class Muse:
         s = dict(self.settings)
         args = self.launch_args(s)
         if self.probe() != "off":
+            # Strata does not restart for a changed temperature or thinking budget, so stop it first.
             self.stop_strata()
         self.write_run_defaults(s)
         code, tail = self.strata(args, self.start_timeout)
