@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var status: NSStatusItem!
     let message = NSTextField(wrappingLabelWithString: "연결하는 중이에요")
     var home: URL?
+    var left = Date()
 
     func applicationDidFinishLaunching(_ note: Notification) {
         web = WKWebView(frame: .zero)
@@ -57,6 +58,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         connect()
     }
 
+    func applicationDidResignActive(_ note: Notification) { left = Date() }
+
+    // The page stays loaded for as long as the app runs, so fetch it again after a while to pick up updates.
+    func applicationDidBecomeActive(_ note: Notification) {
+        if home != nil && Date().timeIntervalSince(left) > 600 { connect() }
+    }
+
     func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool { open(); return true }
 
     @objc func open() {
@@ -94,6 +102,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         let url = action.request.url
         decisionHandler(url?.host == home?.host && url?.port == home?.port ? .allow : .cancel)
     }
+}
+
+// Another copy of the app, even from a different folder: show that one instead.
+if let id = Bundle.main.bundleIdentifier,
+   let other = NSRunningApplication.runningApplications(withBundleIdentifier: id).first(where: { $0 != .current }) {
+    other.activate(options: [.activateAllWindows])
+    exit(0)
 }
 
 let app = NSApplication.shared

@@ -183,7 +183,10 @@ function paint(){
 }
 function receive(next){
   if(!next.settings){pcAway(next);return}
-  const clean=!S||same(draft,S.settings);S=next;
+  const clean=!S||same(draft,S.settings);
+  // An app window can stay open for weeks: load the new page once the PC has one.
+  if(S&&S.page&&next.page!==S.page&&clean&&!$('ask').open){location.reload();return}
+  S=next;
   if(!built)build();
   if(clean){draft={...S.settings};if(!$('form').contains(document.activeElement)||document.activeElement.type==='checkbox')paintForm()}
   paint();

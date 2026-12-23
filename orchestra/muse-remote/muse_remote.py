@@ -5,6 +5,7 @@ the Tailscale-User-Login header; requests from any other login are refused.
 Standard library only.
 """
 import ctypes
+import hashlib
 import json
 import os
 import re
@@ -289,7 +290,7 @@ class Muse:
         if phase == "off" and self.applied is not None:
             self.set_applied(None)
         return {
-            "phase": phase, "error": self.error, "settings": self.settings, "applied": self.applied,
+            "page": hashlib.sha256((HERE / "index.html").read_bytes()).hexdigest()[:12], "phase": phase, "error": self.error, "settings": self.settings, "applied": self.applied,
             "screen_ready": self.screen_ready(), "screen_busy": self.screen_busy, "gpu": self.gpu(), "power_ready": self.power_ready(),
             "sampling": bool(self.config.get("sampling_supported")),
             "models": [{k: m.get(k) for k in ("id", "label", "detail", "contexts", "default_context", "slow_from")}
