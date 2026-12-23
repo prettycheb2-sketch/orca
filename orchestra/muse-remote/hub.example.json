@@ -1,0 +1,9 @@
+{
+  "port": 8091,
+  "allowed_logins": ["TAILSCALE_LOGIN"],
+  "allowed_hosts": ["MAC_NAME.TAILNET.ts.net", "MAC_NAME"],
+  "pc_url": "http://PC_NAME.TAILNET.ts.net:8090",
+  "pc_ip": "192.168.0.10",
+  "macs": ["AA:BB:CC:DD:EE:FF"],
+  "broadcasts": ["192.168.0.255", "255.255.255.255"]
+}

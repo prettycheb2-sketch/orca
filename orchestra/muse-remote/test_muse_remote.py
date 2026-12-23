@@ -12,6 +12,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+import hub
 import muse_remote
 
 FAKE_STRATA = '''#!{py}
@@ -52,6 +53,30 @@ def script(path, body):
     return str(path)
 
 
+class FakePC:
+    def __init__(self, home):
+        self.home = home
+
+    def touch(self):
+        pass
+
+    def sleep(self):
+        (self.home / "slept").touch()
+
+    shutdown = sleep
+
+
+def make_hub(pc_port):
+    config = json.loads((Path(__file__).parent / "hub.example.json").read_text(encoding="utf-8"))
+    config.update(port=free_port(), allowed_logins=["me@example.com"], allowed_hosts=["mac.ts.net"],
+                  pc_url=f"http://127.0.0.1:{pc_port}", pc_ip="127.0.0.1", broadcasts=["127.0.0.1"])
+    h = hub.Hub(config)
+    h.pings = lambda: False
+    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), hub.make_handler(h))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return h, server
+
+
 def make(home, port=None):
     home = Path(home)
     muse_port = free_port()
@@ -62,7 +87,7 @@ def make(home, port=None):
                   run_defaults=str(home / "run-defaults.json"), launch_dir=str(home), sampling_supported=True,
                   power_request_file=str(home / "missing" / "limit.txt"))
     muse = muse_remote.Muse(config, home / "data", start_timeout=20)
-    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), muse_remote.make_handler(muse))
+    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), muse_remote.make_handler(muse, FakePC(home)))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return muse, server
 
@@ -149,6 +174,43 @@ class Remote(unittest.TestCase):
         state = self.call("GET", "/api/state")[1]
         self.assertEqual(state["phase"], "off")
         self.assertIn("키 없이", state["error"])
+
+    def test_sleep_stops_muse_first(self):
+        self.call("POST", "/api/on", {})
+        self.wait()
+        self.assertEqual(self.call("POST", "/api/pc/sleep", {})[0], 202)
+        self.wait()
+        self.assertTrue((self.home / "slept").exists())
+        self.assertEqual(self.call("GET", "/api/state")[1]["phase"], "off")
+
+    def test_hub_wakes_the_pc_then_muse(self):
+        config = self.muse.config
+        self.server.shutdown()
+        self.server.server_close()
+        h, hub_server = make_hub(config["port"])
+        sent = []
+        h.send_packets = lambda: sent.append(1)
+        pc_port, self.port = self.port, h.config["port"]
+        self.assertEqual(self.call("GET", "/api/state")[1]["pc"], "off")
+        self.assertEqual(self.call("POST", "/api/on", {})[0], 503)
+        self.assertEqual(self.call("POST", "/api/pc/wake", {"muse_on": True})[1]["pc"], "waking")
+        self.assertEqual(self.call("POST", "/api/pc/wake", {})[0], 409)
+        self.server = ThreadingHTTPServer(("127.0.0.1", pc_port), muse_remote.make_handler(self.muse, FakePC(self.home)))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        end = time.time() + 20
+        while (h.waking or self.muse.phase) and time.time() < end:
+            time.sleep(0.1)
+        state = self.call("GET", "/api/state")[1]
+        self.assertEqual((state["pc"], state["phase"], state["hub"]), ("on", "on", True))
+        self.assertTrue(sent)
+        self.assertEqual(self.call("GET", "/api/state", Host="mac.ts.net", Tailscale_User_Login="x@example.com")[0], 403)
+        hub_server.shutdown()
+        hub_server.server_close()
+
+    def test_magic_packet(self):
+        packet = hub.magic_packet("aa:bb-CC:dd:ee:0F")
+        self.assertEqual((len(packet), packet[:12]), (102, b"\xff" * 6 + bytes.fromhex("aabbccddee0f")))
+        self.assertRaises(ValueError, hub.magic_packet, "aa:bb")
 
     def test_only_the_owner_gets_in(self):
         get = lambda **h: self.call("GET", "/api/state", **h)[0]

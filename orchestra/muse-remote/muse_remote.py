@@ -4,6 +4,7 @@ Listens on 127.0.0.1 only. Other devices reach it through `tailscale serve`, whi
 the Tailscale-User-Login header; requests from any other login are refused.
 Standard library only.
 """
+import ctypes
 import json
 import os
 import re
@@ -40,6 +41,39 @@ def read_json(path, default):
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return default
+
+
+class PC:
+    """Sleep, shutdown and keep-awake for the Windows PC this app runs on."""
+    KEEP_AWAKE = 30 * 60
+
+    def __init__(self, muse):
+        self.muse = muse
+        self.awake_until = time.time() + self.KEEP_AWAKE
+
+    def touch(self):
+        self.awake_until = time.time() + self.KEEP_AWAKE
+
+    def keep_awake(self):
+        """Windows sleeps again about two minutes after a wake nobody touched, and may sleep under a working Muse."""
+        last = time.time()
+        while True:
+            now = time.time()
+            if now - last > 90:  # the clock jumped: the PC just woke up
+                self.touch()
+            last = now
+            if now < self.awake_until or self.muse.phase or self.muse.probe() != "off":
+                ctypes.windll.kernel32.SetThreadExecutionState(0x00000001)  # ES_SYSTEM_REQUIRED, resets the idle timer
+            time.sleep(30)
+
+    def sleep(self):
+        # hibernate=False, force=False, disable wake events=False
+        if not ctypes.windll.powrprof.SetSuspendState(False, False, False):
+            raise RuntimeError("PC를 절전으로 바꾸지 못했어요.")
+
+    def shutdown(self):
+        # /t 0 on purpose: any longer delay implies /f, which throws away unsaved work.
+        subprocess.run(["shutdown", "/s", "/t", "0"], check=True, timeout=20, creationflags=NO_WINDOW)
 
 
 class Muse:
@@ -294,6 +328,14 @@ class Muse:
         threading.Thread(target=work, daemon=True).start()
         return True
 
+    def leave(self, action):
+        """Stop Muse first: a model on the graphics card does not survive sleep."""
+        def work():
+            if self.probe() != "off":
+                self._stop()
+            action()
+        return self.run("leaving", work)
+
     def start(self):
         return self.run("starting", self._start)
 
@@ -311,74 +353,87 @@ class Muse:
         return self.run("saving", lambda: self.set_power(self.settings["power_w"]))
 
 
-def make_handler(muse):
-    config = muse.config
-    port = config["port"]
-    local_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    remote_hosts = {h.lower() for h in config["allowed_hosts"]}
-    logins = {x.lower() for x in config["allowed_logins"]}
+class Handler(BaseHTTPRequestHandler):
+    """Checks who is asking and serves the page. Subclasses set `config` and answer the API."""
+    server_version = "MuseRemote"
+    config = None
 
-    class Handler(BaseHTTPRequestHandler):
-        server_version = "MuseRemote"
+    def log_message(self, *args):
+        pass
 
-        def log_message(self, *args):
-            pass
+    def allowed(self):
+        port = self.config["port"]
+        host = (self.headers.get("Host") or "").lower()
+        login = self.headers.get("Tailscale-User-Login")
+        if host in (f"127.0.0.1:{port}", f"localhost:{port}") and login is None and "X-Forwarded-For" not in self.headers:
+            return True
+        return (host.rsplit(":", 1)[0] in [h.lower() for h in self.config["allowed_hosts"]]
+                and (login or "").lower() in [x.lower() for x in self.config["allowed_logins"]])
 
-        def allowed(self):
-            host = (self.headers.get("Host") or "").lower()
-            login = self.headers.get("Tailscale-User-Login")
-            if host in local_hosts and login is None and "X-Forwarded-For" not in self.headers:
-                return True
-            return host.rsplit(":", 1)[0] in remote_hosts and (login or "").lower() in logins
+    def send(self, code, body, kind="application/json; charset=utf-8"):
+        if not isinstance(body, bytes):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        self.end_headers()
+        self.wfile.write(body)
 
-        def send(self, code, body, kind="application/json; charset=utf-8"):
-            if not isinstance(body, bytes):
-                body = json.dumps(body, ensure_ascii=False).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", kind)
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                             "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
-            self.end_headers()
-            self.wfile.write(body)
+    def do_GET(self):
+        if not self.allowed():
+            return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
+        if self.path == "/api/state":
+            return self.send(200, self.get_state())
+        if self.path in STATIC:
+            name, kind = STATIC[self.path]
+            return self.send(200, (HERE / name).read_bytes(), kind)
+        self.send(404, {"error": "없는 주소예요."})
 
-        def do_GET(self):
-            if not self.allowed():
-                return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
-            if self.path == "/api/state":
-                return self.send(200, muse.state())
-            if self.path in STATIC:
-                name, kind = STATIC[self.path]
-                return self.send(200, (HERE / name).read_bytes(), kind)
-            self.send(404, {"error": "없는 주소예요."})
+    def do_POST(self):
+        # The custom header makes browsers block the call from any other site.
+        if not self.allowed() or self.headers.get("X-Muse-Remote") != "1":
+            return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > 10_000:
+                raise ValueError("요청이 너무 커요.")
+            code, answer = self.post(json.loads(self.rfile.read(size) or b"{}"))
+        except (ValueError, KeyError, TypeError) as err:
+            code, answer = 400, {"error": str(err) or "잘못된 요청이에요."}
+        self.send(code, answer)
 
-        def do_POST(self):
-            # The custom header makes browsers block the call from any other site.
-            if not self.allowed() or self.headers.get("X-Muse-Remote") != "1":
-                return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
-            try:
-                size = int(self.headers.get("Content-Length") or 0)
-                if size > 10_000:
-                    raise ValueError("요청이 너무 커요.")
-                body = json.loads(self.rfile.read(size) or b"{}")
-                if self.path == "/api/on":
-                    ok = muse.start()
-                elif self.path == "/api/off":
-                    ok = muse.stop()
-                elif self.path == "/api/settings":
-                    ok = muse.update(body["settings"], body.get("restart") is True)
-                else:
-                    return self.send(404, {"error": "없는 주소예요."})
-            except (ValueError, KeyError, TypeError) as err:
-                return self.send(400, {"error": str(err) or "잘못된 요청이에요."})
+
+def make_handler(muse, pc):
+    class MuseHandler(Handler):
+        config = muse.config
+
+        def get_state(self):
+            return muse.state()
+
+        def post(self, body):
+            pc.touch()
+            if self.path == "/api/on":
+                ok = muse.start()
+            elif self.path == "/api/off":
+                ok = muse.stop()
+            elif self.path == "/api/settings":
+                ok = muse.update(body["settings"], body.get("restart") is True)
+            elif self.path == "/api/pc/sleep":
+                ok = muse.leave(pc.sleep)
+            elif self.path == "/api/pc/shutdown":
+                ok = muse.leave(pc.shutdown)
+            else:
+                return 404, {"error": "없는 주소예요."}
             if not ok:
-                return self.send(409, {"error": "앞의 작업이 끝난 뒤에 다시 눌러 주세요."})
-            self.send(202, muse.state())
+                return 409, {"error": "앞의 작업이 끝난 뒤에 다시 눌러 주세요."}
+            return 202, muse.state()
 
-    return Handler
+    return MuseHandler
 
 
 def main():
@@ -386,7 +441,10 @@ def main():
     if config is None:
         sys.exit("config.json이 없어요. config.example.json을 복사해서 채워 주세요.")
     muse = Muse(config, HERE / "data")
-    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), make_handler(muse))
+    pc = PC(muse)
+    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), make_handler(muse, pc))
+    if sys.platform == "win32":
+        threading.Thread(target=pc.keep_awake, daemon=True).start()
     if muse.settings["autostart"] and muse.probe() == "off":
         muse.start()
     server.serve_forever()

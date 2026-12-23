@@ -53,6 +53,7 @@ select{width:100%;margin-top:8px;padding:10px;border:1px solid var(--line);borde
 .act.main{background:var(--lamp);border-color:var(--lamp);color:var(--lampink);font-weight:600}.act:disabled{opacity:.5}
 dialog{border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);max-width:340px;padding:22px}dialog::backdrop{background:#0008}
 dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+#wakebtn{width:100%;padding:15px;font-size:17px}#pc .act{flex:1}
 [hidden]{display:none!important}
 @media(max-width:560px){#bar>div{flex-wrap:wrap}#bar p{flex-basis:100%}#bar .act{flex:1}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
@@ -62,6 +63,8 @@ dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 <main>
   <section id="lamp"><div><h1 id="title" role="status">PC 확인 중</h1><p class="soft" id="sub"></p></div>
     <button id="power" role="switch" aria-checked="false" aria-label="Muse 전원" disabled><i></i></button></section>
+  <section id="wake" hidden><button class="act main" id="wakebtn">PC 켜기</button>
+    <label class="check"><input type="checkbox" id="wakemuse" checked><span>PC가 켜지면 Muse도 켜기</span></label></section>
   <section id="error" role="alert" hidden></section>
   <section id="gpu" hidden><h2 id="gname"></h2><div id="gauges"></div></section>
   <form class="cols" id="form" hidden>
@@ -83,6 +86,8 @@ dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
         <p class="soft" style="margin-top:8px">비운 뒤 첫 질문은 모델을 다시 불러오느라 오래 걸려요.</p></fieldset>
       <label class="check"><input type="checkbox" id="autostart"><span>PC를 켜고 로그인하면 Muse도 켜기</span></label></section>
   </form>
+  <section id="pc" hidden><h2>PC 전원</h2><div class="row"><button class="act" id="sleep">절전</button><button class="act" id="shutdown">종료</button></div>
+    <p class="soft" style="margin-top:10px">Muse가 켜져 있는 동안에는 PC가 스스로 잠들지 않아요. 밖에서 다시 켜려면 종료보다 절전이 빠르고 확실해요.</p></section>
 </main>
 <div id="bar" hidden><div><p id="barmsg"></p><button class="act" id="undo">되돌리기</button><button class="act main" id="apply"></button></div></div>
 <dialog id="ask"><p id="askmsg"></p><div><button class="act" id="no">취소</button><button class="act main" id="yes"></button></div></dialog>
@@ -91,7 +96,7 @@ const $=id=>document.getElementById(id);
 const LAUNCH=['model','context','vram_mib','idle_min','temperature','thinking'];
 let S=null,draft=null,built=false,sending=false;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const busy=()=>['starting','stopping','saving'].includes(S.phase);
+const busy=()=>['starting','stopping','saving','leaving'].includes(S.phase);
 const running=()=>S.phase==='on'||S.phase==='open';
 const gb=m=>(m/1024).toFixed(1).replace('.0','')+'GB';
 const model=id=>S.models.find(m=>m.id===id);
@@ -150,12 +155,13 @@ function paint(){
   const p=S.phase,on=running(),g=S.gpu;
   document.title=(on?'켜짐 · ':'')+'Muse 리모컨';
   $('lamp').className=on?'on':busy()?'busy':'';
-  $('title').textContent={on:'Muse가 켜져 있어요',open:'Muse가 켜져 있어요',off:'Muse가 꺼져 있어요',starting:'켜는 중이에요',stopping:'끄는 중이에요',saving:'설정을 적용하는 중이에요'}[p];
+  $('title').textContent={on:'Muse가 켜져 있어요',open:'Muse가 켜져 있어요',off:'Muse가 꺼져 있어요',starting:'켜는 중이에요',stopping:'끄는 중이에요',saving:'설정을 적용하는 중이에요',leaving:'PC를 끄는 중이에요'}[p];
   $('sub').textContent=p==='open'?'접속 키 없이 열려 있어요. 껐다가 여기서 다시 켜 주세요.'
     :on?(S.applied?`${model(S.applied.model)?.label??S.applied.model} · ${S.applied.context}K`:'이 앱 밖에서 켜서 설정을 알 수 없어요.')
     :p==='starting'?'보통 1분 안에 끝나요. 화면을 닫아도 계속 켜져요.':p==='off'?'코딩은 Claude가 대신 맡아요.':'';
   $('power').setAttribute('aria-checked',on||p==='starting');$('power').disabled=busy()||sending;
   $('error').hidden=!S.error;$('error').textContent=S.error||'';
+  $('wake').hidden=true;$('form').hidden=false;$('pc').hidden=!S.hub;$('sleep').disabled=$('shutdown').disabled=busy()||sending;
   $('gpu').hidden=!g;
   if(g){
     $('gname').textContent=g.name;
@@ -165,21 +171,35 @@ function paint(){
   paintBar();
 }
 function receive(next){
+  if(!next.settings){pcAway(next);return}
   const clean=!S||same(draft,S.settings);S=next;
   if(!built)build();
   if(clean){draft={...S.settings};if(!$('form').contains(document.activeElement)||document.activeElement.type==='checkbox')paintForm()}
   paint();
 }
+const PCTEXT={
+  off:['PC가 꺼져 있어요','절전 중이거나 종료된 상태예요. 코딩은 Claude가 대신 맡아요.'],
+  waking:['PC를 켜는 중이에요','절전이면 몇 초, 종료 상태면 1~2분 걸려요. 화면을 닫아도 계속해요.'],
+  booted:['PC는 켜져 있어요','리모컨이 켜지기를 기다리고 있어요. 계속 이러면 PC에 로그인해 주세요.'],
+  refused:['PC가 요청을 거절했어요','']};
+// The hub answers, the PC does not.
+function pcAway(n){
+  [$('title').textContent,$('sub').textContent]=PCTEXT[n.pc];
+  $('lamp').className=n.pc==='waking'?'busy':'';$('power').disabled=true;$('power').setAttribute('aria-checked',false);
+  $('error').hidden=!n.error;$('error').textContent=n.error||'';
+  $('wake').hidden=n.pc!=='off';
+  $('gpu').hidden=$('form').hidden=$('pc').hidden=$('bar').hidden=true;
+}
 function offline(){
-  $('lamp').className='';$('title').textContent='PC에 연결할 수 없어요';
-  $('sub').textContent='PC가 꺼졌거나 절전 중일 수 있어요. 이 기기의 Tailscale도 확인해 주세요.';
-  $('power').disabled=true;$('gpu').hidden=true;$('bar').hidden=true;
+  $('lamp').className='';$('title').textContent='연결할 수 없어요';
+  $('sub').textContent='이 기기의 Tailscale이 켜져 있는지 확인해 주세요.';
+  $('power').disabled=true;$('wake').hidden=$('gpu').hidden=$('form').hidden=$('pc').hidden=$('bar').hidden=true;
 }
 async function refresh(){
   if(!sending){try{const n=await call('/api/state');if(!sending)receive(n)}catch(e){if(e.shown){$('title').textContent=e.message;$('power').disabled=true}else offline()}}
 }
 async function act(path,body){
-  sending=true;paint();
+  sending=true;if(S)paint();
   try{const n=await call(path,body);sending=false;if(path==='/api/settings'){draft={...n.settings};S=n;paintForm()}receive(n)}
   catch(e){sending=false;S.error=e.shown?e.message:'PC에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요.';paint()}
 }
@@ -198,6 +218,13 @@ $('apply').onclick=async()=>{
   if(restart&&working()&&!await ask('GPU가 일하고 있어요. Muse가 답하는 중이면 그 작업은 끊겨요.','다시 켜기'))return;
   act('/api/settings',{settings:draft,restart});
 };
+$('wakebtn').onclick=async()=>{
+  $('wakebtn').disabled=true;
+  try{receive(await call('/api/pc/wake',{muse_on:$('wakemuse').checked}))}catch(e){$('error').hidden=false;$('error').textContent=e.shown?e.message:'연결하지 못했어요. 잠시 뒤 다시 눌러 주세요.'}
+  $('wakebtn').disabled=false;
+};
+$('sleep').onclick=async()=>{if(await ask('Muse를 끄고 PC를 절전으로 바꿀까요? PC에서 하던 다른 작업도 멈춰요.','절전'))act('/api/pc/sleep',{})};
+$('shutdown').onclick=async()=>{if(await ask('Muse를 끄고 PC를 종료할까요? 저장하지 않은 작업이 있으면 PC가 종료되지 않고 기다릴 수 있어요.','종료'))act('/api/pc/shutdown',{})};
 $('undo').onclick=()=>{draft={...S.settings};paintForm()};
 $('form').onsubmit=e=>e.preventDefault();
 $('form').oninput=e=>{
