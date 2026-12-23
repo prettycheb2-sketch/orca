@@ -129,7 +129,7 @@ class Screen:
         return session.value != 0
 
     def ask(self):
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(self.url, timeout=10) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(f"{self.url}?busy={int(self.in_use())}", timeout=10) as r:
             return json.loads(r.read())
 
     def last_input(self):
@@ -161,7 +161,7 @@ class Screen:
         elif want["auto"] and want["muse_on"]:
             used = self.last_input()
             idle = ((self.kernel32.GetTickCount() - used) & 0xFFFFFFFF) / 1000
-            if used != self.handled and idle >= want["minutes"] * 60 and not self.in_use():
+            if used != self.handled and idle >= want["minutes"] * 60 and (want["force"] or not self.in_use()):
                 self.off()
         return request["id"]
 
@@ -195,10 +195,11 @@ class Muse:
         self.settings = {
             "model": first["id"], "context": first["default_context"], "vram_mib": 0,
             "power_w": 0, "idle_min": 0, "temperature": None, "thinking": "long",
-            "autostart": False, "screen_auto": True, "screen_min": 5,
+            "autostart": False, "screen_auto": True, "screen_min": 5, "screen_force": False,
         }
         self.screen_request = {"id": 0, "action": None}
         self.screen_seen = -60.0  # when the screen helper last asked
+        self.screen_busy = False  # some program asks Windows to keep the display on
         saved = read_json(self.data / "settings.json", {})
         try:
             self.settings = self.validate(saved)
@@ -228,7 +229,7 @@ class Muse:
         t = s["temperature"]
         if t is not None and (type(t) not in (int, float) or not 0 <= t <= 1.5):
             raise ValueError("창의성 값이 잘못됐어요.")
-        if type(s["autostart"]) is not bool or type(s["screen_auto"]) is not bool:
+        if any(type(s[key]) is not bool for key in ("autostart", "screen_auto", "screen_force")):
             raise ValueError("켜기/끄기 값이 잘못됐어요.")
         if s["screen_min"] not in SCREEN_CHOICES:
             raise ValueError("화면 끄기 시간이 잘못됐어요.")
@@ -289,7 +290,7 @@ class Muse:
             self.set_applied(None)
         return {
             "phase": phase, "error": self.error, "settings": self.settings, "applied": self.applied,
-            "screen_ready": self.screen_ready(), "gpu": self.gpu(), "power_ready": self.power_ready(),
+            "screen_ready": self.screen_ready(), "screen_busy": self.screen_busy, "gpu": self.gpu(), "power_ready": self.power_ready(),
             "sampling": bool(self.config.get("sampling_supported")),
             "models": [{k: m.get(k) for k in ("id", "label", "detail", "contexts", "default_context", "slow_from")}
                        for m in self.config["models"]],
@@ -298,10 +299,11 @@ class Muse:
     def screen_ready(self):
         return time.monotonic() - self.screen_seen < 30
 
-    def screen_state(self):
+    def screen_state(self, busy):
+        self.screen_busy = busy
         ready, self.screen_seen = self.screen_ready(), time.monotonic()
         return {"muse_on": self.probe() != "off", "auto": self.settings["screen_auto"],
-                "minutes": self.settings["screen_min"], "request": self.screen_request, "helper": ready}
+                "minutes": self.settings["screen_min"], "force": self.settings["screen_force"], "request": self.screen_request, "helper": ready}
 
     def screen(self, action):
         if not self.screen_ready():
@@ -537,8 +539,8 @@ def make_handler(muse, pc):
             return muse.state()
 
         def do_GET(self):
-            if self.path == "/api/screen" and self.allowed():
-                return self.send(200, muse.screen_state())
+            if self.path.split("?")[0] == "/api/screen" and self.allowed():
+                return self.send(200, muse.screen_state(self.path.endswith("?busy=1")))
             super().do_GET()
 
         def post(self, body):

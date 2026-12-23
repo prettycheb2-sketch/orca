@@ -51,6 +51,14 @@ class Hub:
                 raise OSError(f"HTTP {err.code}") from err
             return err.code, json.loads(err.read())
 
+    def page(self):
+        """The PC's own copy of the page, so updating the PC is enough. The local copy when it is away."""
+        try:
+            with self.http.open(self.config["pc_url"] + "/", timeout=3) as r:
+                return r.read()
+        except OSError:
+            return (HERE / "index.html").read_bytes()
+
     def pings(self):
         """True when the PC itself is up on the home network, even before the app there runs."""
         wait = ["-W", "1"] if sys.platform.startswith("linux") else ["-t", "1"]
@@ -115,6 +123,11 @@ def make_handler(hub):
 
         def get_state(self):
             return hub.state()
+
+        def do_GET(self):
+            if self.path == "/" and self.allowed():
+                return self.send(200, hub.page(), "text/html; charset=utf-8")
+            super().do_GET()
 
         def post(self, body):
             if self.path == "/api/pc/wake":

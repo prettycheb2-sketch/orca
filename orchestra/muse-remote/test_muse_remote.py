@@ -192,6 +192,7 @@ class Remote(unittest.TestCase):
         h.send_packets = lambda: sent.append(1)
         pc_port, self.port = self.port, h.config["port"]
         self.assertEqual(self.call("GET", "/api/state")[1]["pc"], "off")
+        self.assertIn("Muse 리모컨".encode(), self.call("GET", "/")[1])
         self.assertEqual(self.call("POST", "/api/on", {})[0], 503)
         self.assertEqual(self.call("POST", "/api/pc/wake", {"muse_on": True})[1]["pc"], "waking")
         self.assertEqual(self.call("POST", "/api/pc/wake", {})[0], 409)
@@ -211,14 +212,16 @@ class Remote(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/screen/off", {})[0], 400)  # nobody signed in
         self.assertFalse(self.call("GET", "/api/screen")[1]["helper"])
         self.assertEqual(self.call("POST", "/api/screen/off", {})[1]["screen_ready"], True)
+        self.call("GET", "/api/screen?busy=1")
+        self.assertTrue(self.call("GET", "/api/state")[1]["screen_busy"])
         self.call("POST", "/api/settings", {"settings": {"screen_auto": False, "screen_min": 10}})
         self.assertEqual(self.call("GET", "/api/screen")[1],
-                         {"muse_on": False, "auto": False, "minutes": 10, "request": {"id": 1, "action": "off"}, "helper": True})
+                         {"muse_on": False, "auto": False, "minutes": 10, "force": False, "request": {"id": 1, "action": "off"}, "helper": True})
         self.assertEqual(self.call("POST", "/api/settings", {"settings": {"screen_min": 7}})[0], 400)
 
     def test_screen_turns_off_once_per_idle_spell(self):
         s = muse_remote.Screen.__new__(muse_remote.Screen)
-        want = {"muse_on": True, "auto": True, "minutes": 5, "request": {"id": 0, "action": None}}
+        want = {"muse_on": True, "auto": True, "minutes": 5, "force": False, "request": {"id": 0, "action": None}}
         used, now, busy, done = [1000], [1000 + 299_000], [False], []
         s.handled, s.ask, s.last_input, s.in_use = None, lambda: want, lambda: used[0], lambda: busy[0]
         s.kernel32 = type("K", (), {"GetTickCount": staticmethod(lambda: now[0])})
@@ -234,7 +237,7 @@ class Remote(unittest.TestCase):
         busy[0] = True
         s.step(0)
         self.assertEqual(done, [])
-        busy[0] = False
+        want["force"] = True
         s.step(0)
         s.step(0)
         self.assertEqual(done, ["off"])
