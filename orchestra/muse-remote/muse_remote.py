@@ -165,16 +165,19 @@ class Muse:
         lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", ln).strip() for ln in text.splitlines()]
         return code, " ".join([ln for ln in lines if ln][-3:])[:400]
 
+    def launch_name(self, model_id):
+        return self.models[model_id].get("preset") or self.config["preset"]
+
     def launch_args(self, s):
         model = self.models[s["model"]]
         args = ["launch", "--preset", self.config["preset"], *model["args"], "--context", f"{s['context']}k"]
-        gpu = self.gpu()
+        # Starting from the base preset keeps its access key; the name gives each model its own run config.
+        if self.launch_name(s["model"]) != self.config["preset"]:
+            args += ["--save-preset", self.launch_name(s["model"])]
         if s["vram_mib"]:
-            if not gpu:
-                raise RuntimeError("그래픽카드 정보를 읽지 못해 메모리 한도를 걸 수 없어요.")
-            args += ["--vram-reserve-mib", str(gpu["mem_total"] - s["vram_mib"])]
-        if s["idle_min"]:
-            args += ["--set", f"idle-unload={s['idle_min'] * 60}"]
+            # Muse Glimmer ignores --vram-reserve-mib.
+            args += ["--set", f"GLIMMER_VRAM_GIB={s['vram_mib'] / 1024:g}", "--set", "GLIMMER_DISABLE_IQ_REPACK=1"]
+        args += ["--set", f"idle-unload={s['idle_min'] * 60}"]
         return [*args, "--restart", "--yes", "--no-tui"]
 
     def write_run_defaults(self, s):
@@ -182,15 +185,30 @@ class Muse:
             return
         path = Path(os.path.expandvars(self.config["run_defaults"]))
         data = read_json(path, {})
+        budget = THINKING[s["thinking"]]
+        if budget is None:
+            data.pop("reasoning_budget_tokens", None)
+        else:
+            data["reasoning_budget_tokens"] = budget
+        write_json(path, data)
+        self.write_temperature(s)
+
+    def write_temperature(self, s):
+        """The launch's own run config wins over run-defaults.json, so the temperature goes there."""
+        slug = re.sub(r"[^a-z0-9]+", "-", self.launch_name(s["model"]).lower())
+        path = Path(os.path.expandvars(self.config["launch_dir"])) / f"{slug}.json"
+        data = read_json(path, None)
+        if data is None:
+            if s["temperature"] is None:
+                return
+            data = {}
         sampling = data.setdefault("sampling", {})
-        for box, key, value in ((sampling, "temperature", s["temperature"]),
-                                (data, "reasoning_budget_tokens", THINKING[s["thinking"]])):
-            if value is None:
-                box.pop(key, None)
-            else:
-                box[key] = value
-        if not sampling:
-            del data["sampling"]
+        if sampling.get("temperature") == s["temperature"]:
+            return
+        if s["temperature"] is None:
+            sampling.pop("temperature", None)
+        else:
+            sampling["temperature"] = s["temperature"]
         write_json(path, data)
 
     def set_power(self, watts):
@@ -221,17 +239,22 @@ class Muse:
         return False
 
     def stop_strata(self):
-        for args in (["launch", "--stop", "--preset", self.config["preset"]], ["launch", "--stop"]):
-            _, tail = self.strata(args, 120)
-            if self.wait_for(("off",), 20):
+        current = (self.applied or self.settings)["model"]
+        name = self.launch_name(current if current in self.models else self.settings["model"])
+        for args in (["launch", "--stop", "--preset", name], ["launch", "--stop"]):
+            _, tail = self.strata(args, 200)
+            if self.wait_for(("off",), 3 if "Nothing" in tail else 20):
                 self.set_applied(None)
                 return
         raise RuntimeError(f"Muse가 꺼지지 않았어요. {tail}")
 
     def _start(self):
         s = dict(self.settings)
+        args = self.launch_args(s)
+        if self.probe() != "off":
+            self.stop_strata()
         self.write_run_defaults(s)
-        code, tail = self.strata(self.launch_args(s), self.start_timeout)
+        code, tail = self.strata(args, self.start_timeout)
         if code:
             raise RuntimeError(f"Muse를 켜지 못했어요. {tail}")
         if not self.wait_for(("on", "open"), self.start_timeout):
