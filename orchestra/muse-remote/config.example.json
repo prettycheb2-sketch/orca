@@ -1,0 +1,18 @@
+{
+  "port": 8090,
+  "allowed_logins": ["TAILSCALE_LOGIN"],
+  "allowed_hosts": ["PC_NAME.TAILNET.ts.net", "PC_NAME"],
+  "strata": ["C:\\path\\to\\strata.cmd"],
+  "nvidia_smi": "C:\\Windows\\System32\\nvidia-smi.exe",
+  "preset": "MuseGlimmerCode",
+  "muse_url": "http://127.0.0.1:8080",
+  "run_defaults": "%APPDATA%\\Strata\\run-defaults.json",
+  "sampling_supported": false,
+  "power_request_file": "%ProgramData%\\MuseRemote\\limit.txt",
+  "power_task": "MuseGpuLimit",
+  "models": [
+    {"id": "IQ3", "args": ["--model", "MODEL_NAME"], "label": "빠름", "detail": "IQ3 · 초당 약 67토큰 · 코딩 추천", "contexts": [32, 64, 128], "default_context": 128},
+    {"id": "Q4", "args": ["--model", "MODEL_NAME"], "label": "균형", "detail": "Q4 · 초당 약 50토큰 · 대화 추천", "contexts": [32, 64], "default_context": 32, "slow_from": 64},
+    {"id": "Q5", "args": ["--model", "MODEL_NAME"], "label": "큰 모델", "detail": "Q5 · 초당 약 9토큰 · 램까지 사용", "contexts": [32, 64, 128], "default_context": 32}
+  ]
+}

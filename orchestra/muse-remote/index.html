@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Muse 리모컨</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.png"><link rel="apple-touch-icon" href="/icon.png">
+<meta name="apple-mobile-web-app-title" content="Muse">
+<style>
+:root{--bg:#f3f1ec;--card:#fffefb;--ink:#24221d;--soft:#6b665b;--line:#dcd7cb;--lamp:#ffb627;--lampink:#2b1d00;--bad:#b3261e;--track:#e6e1d5;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1a17;--card:#26241f;--ink:#f1ede2;--soft:#aaa496;--line:#3b382f;--bad:#ff8a80;--track:#3b382f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;word-break:keep-all}
+main{max-width:940px;margin:auto;padding:max(16px,env(safe-area-inset-top)) 16px 130px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px}
+h1,h2,p{margin:0}h2{font-size:17px}
+.soft{color:var(--soft);font-size:14px}
+button,select,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--lamp);outline-offset:2px}
+#lamp{display:flex;align-items:center;gap:20px;transition:background .5s,color .5s}
+#lamp h1{font-size:26px;line-height:1.25}
+#lamp>div{flex:1;min-width:0}
+#lamp.on{background:var(--lamp);border-color:var(--lamp);color:var(--lampink)}
+#lamp.on .soft{color:inherit}
+#power{flex:none;width:112px;height:60px;border:0;border-radius:30px;background:var(--track);padding:6px;cursor:pointer}
+#power i{display:block;width:48px;height:48px;border-radius:50%;background:var(--card);box-shadow:0 1px 4px #0005;transition:transform .3s}
+#power[aria-checked=true]{background:var(--lampink)}#power[aria-checked=true] i{transform:translateX(52px);background:var(--lamp)}
+#power:disabled{cursor:wait}.busy #power i{animation:slide 1.4s ease-in-out infinite alternate}
+@keyframes slide{from{transform:none}to{transform:translateX(52px)}}
+#error{border-color:var(--bad);color:var(--bad)}
+#gauges{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:14px}
+#gauges b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ink);transition:width .6s}
+.cols{display:grid;gap:16px}
+@media(min-width:800px){.cols{grid-template-columns:1fr 1fr;align-items:start}}
+@media(max-width:560px){#gauges{grid-template-columns:1fr 1fr}}
+fieldset{border:0;padding:0;margin:18px 0 0;min-width:0}legend,.label{padding:0;font-weight:600;font-size:15px}
+.models{display:grid;gap:8px;margin-top:14px}
+.opt{position:relative;display:block;border:1px solid var(--line);border-radius:12px;padding:12px 14px;cursor:pointer}
+.opt input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.opt:has(:checked){border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.opt:has(:focus-visible){outline:3px solid var(--lamp);outline-offset:2px}
+.opt b{display:block}
+.row{display:flex;gap:8px;margin-top:8px}.row .opt{flex:1;text-align:center;padding:9px 4px}
+.top{display:flex;justify-content:space-between;align-items:baseline;gap:12px}.top output{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+input[type=range]{width:100%;height:32px;margin:4px 0 0;accent-color:var(--lamp)}
+select{width:100%;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.check{display:flex;gap:12px;align-items:center;margin-top:18px;min-height:44px}.check input{width:22px;height:22px;accent-color:var(--lamp);flex:none}
+#bar{position:fixed;inset:auto 0 0;background:var(--card);border-top:1px solid var(--line);padding:12px 16px max(12px,env(safe-area-inset-bottom))}
+#bar>div{max-width:908px;margin:auto;display:flex;gap:10px;align-items:center}#bar p{flex:1}
+.act{border:1px solid var(--line);background:none;border-radius:12px;padding:11px 16px;cursor:pointer;white-space:nowrap}
+.act.main{background:var(--lamp);border-color:var(--lamp);color:var(--lampink);font-weight:600}.act:disabled{opacity:.5}
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);max-width:340px;padding:22px}dialog::backdrop{background:#0008}
+dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+[hidden]{display:none!important}
+@media(max-width:560px){#bar>div{flex-wrap:wrap}#bar p{flex-basis:100%}#bar .act{flex:1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <section id="lamp"><div><h1 id="title" role="status">PC 확인 중</h1><p class="soft" id="sub"></p></div>
+    <button id="power" role="switch" aria-checked="false" aria-label="Muse 전원" disabled><i></i></button></section>
+  <section id="error" role="alert" hidden></section>
+  <section id="gpu" hidden><h2 id="gname"></h2><div id="gauges"></div></section>
+  <form class="cols" id="form" hidden>
+    <section><h2>모델</h2><div class="models" id="models"></div>
+      <fieldset><legend>한 번에 기억하는 길이</legend><div class="row" id="contexts"></div><p class="soft" id="ctxnote" style="margin-top:8px"></p></fieldset>
+      <div id="sampling">
+        <fieldset><div class="top"><label class="label" for="temp">창의성</label><output id="tempout"></output></div>
+          <input type="range" id="temp" min="-0.1" max="1.5" step="0.1"><p class="soft">낮으면 정확하게, 높으면 다양하게 답해요. 맨 왼쪽은 모델 기본값이에요.</p></fieldset>
+        <fieldset><label class="label" for="thinking">답하기 전에 생각하는 길이</label>
+          <select id="thinking"><option value="short">짧게 (빨리 답해요)</option><option value="medium">보통</option><option value="long">제한 없음</option></select></fieldset>
+      </div></section>
+    <section><h2>GPU 한도</h2>
+      <fieldset><div class="top"><label class="label" for="vram">그래픽 메모리</label><output id="vramout"></output></div>
+        <input type="range" id="vram" step="512"><p class="soft">줄이면 게임이나 영상 편집에 메모리가 남지만, 모델 일부가 램으로 넘어가 느려져요.</p></fieldset>
+      <fieldset id="powerbox"><div class="top"><label class="label" for="watt">최대 연산량 (전력)</label><output id="wattout"></output></div>
+        <input type="range" id="watt" step="5"><p class="soft" id="wattnote"></p></fieldset>
+      <fieldset><label class="label" for="idle">안 쓰면 그래픽 메모리 비우기</label>
+        <select id="idle"><option value="0">비우지 않기</option><option value="10">10분 뒤</option><option value="30">30분 뒤</option><option value="60">1시간 뒤</option><option value="120">2시간 뒤</option></select>
+        <p class="soft" style="margin-top:8px">비운 뒤 첫 질문은 모델을 다시 불러오느라 오래 걸려요.</p></fieldset>
+      <label class="check"><input type="checkbox" id="autostart"><span>PC를 켜고 로그인하면 Muse도 켜기</span></label></section>
+  </form>
+</main>
+<div id="bar" hidden><div><p id="barmsg"></p><button class="act" id="undo">되돌리기</button><button class="act main" id="apply"></button></div></div>
+<dialog id="ask"><p id="askmsg"></p><div><button class="act" id="no">취소</button><button class="act main" id="yes"></button></div></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const LAUNCH=['model','context','vram_mib','idle_min','temperature','thinking'];
+let S=null,draft=null,built=false,sending=false;
+const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const busy=()=>['starting','stopping','saving'].includes(S.phase);
+const running=()=>S.phase==='on'||S.phase==='open';
+const gb=m=>(m/1024).toFixed(1).replace('.0','')+'GB';
+const model=id=>S.models.find(m=>m.id===id);
+const text=(tag,value)=>{const e=document.createElement(tag);e.textContent=value;return e};
+
+async function call(path,body){
+  const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'X-Muse-Remote':'1','Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await r.json();
+  if(!r.ok)throw Object.assign(new Error(data.error),{shown:true});
+  return data;
+}
+function choice(box,name,value,title,detail){
+  const l=document.createElement('label');l.className='opt';
+  const i=document.createElement('input');i.type='radio';i.name=name;i.value=value;l.append(i,text('b',title));
+  if(detail){const d=text('span',detail);d.className='soft';l.append(d)}
+  box.append(l);
+}
+function build(){
+  S.models.forEach(m=>choice($('models'),'model',m.id,m.label,m.detail));
+  $('vram').min=4096;$('sampling').hidden=!S.sampling;built=true;$('form').hidden=false;
+}
+function contexts(){
+  const box=$('contexts');box.replaceChildren();
+  model(draft.model).contexts.forEach(c=>choice(box,'context',c,c+'K'));
+}
+function paintForm(){
+  const g=S.gpu,m=model(draft.model);
+  contexts();
+  document.querySelectorAll('[name=model]').forEach(i=>i.checked=i.value===draft.model);
+  document.querySelectorAll('[name=context]').forEach(i=>i.checked=+i.value===draft.context);
+  $('ctxnote').textContent=m.slow_from&&draft.context>=m.slow_from?'이 조합은 긴 글을 읽는 데 몇 분씩 걸릴 수 있어요.':'길수록 긴 코드와 대화를 기억하고, 그래픽 메모리를 더 써요.';
+  if(g){
+    $('vram').max=g.mem_total;$('vram').value=draft.vram_mib||g.mem_total;
+    $('watt').min=g.power_min;$('watt').max=g.power_max;$('watt').value=draft.power_w||g.power_default;
+  }
+  $('vram').disabled=!g;$('watt').disabled=!g||!S.power_ready;
+  $('vramout').textContent=draft.vram_mib?'최대 '+gb(draft.vram_mib):'자동';
+  $('wattout').textContent=draft.power_w?draft.power_w+'W':g?'기본 '+g.power_default+'W':'';
+  $('wattnote').textContent=S.power_ready?'낮추면 조용하고 시원해지지만 답이 느려져요. Muse가 켜져 있는 동안만 적용되고, 끄면 원래대로 돌아가요.':'PC에서 관리자 허용을 한 번 해야 쓸 수 있어요.';
+  $('idle').value=draft.idle_min;$('autostart').checked=draft.autostart;
+  $('thinking').value=draft.thinking;$('temp').value=draft.temperature??-0.1;
+  $('tempout').textContent=draft.temperature===null?'기본값':draft.temperature.toFixed(1);
+  paintBar();
+}
+function paintBar(){
+  const changed=!same(draft,S.settings);
+  // Settings that only take hold at start, compared with what the running Muse was started with.
+  const stale=running()&&S.applied&&LAUNCH.some(k=>draft[k]!==S.applied[k]);
+  $('bar').hidden=!(changed||stale);
+  $('barmsg').textContent=stale?'바꾼 설정은 Muse를 다시 켜야 적용돼요.':'저장하지 않은 설정이 있어요.';
+  $('apply').textContent=stale?'저장하고 다시 켜기':'저장';
+  $('undo').hidden=!changed;$('apply').dataset.restart=stale?'1':'';
+  $('apply').disabled=$('undo').disabled=busy()||sending;
+}
+function paint(){
+  const p=S.phase,on=running(),g=S.gpu;
+  document.title=(on?'켜짐 · ':'')+'Muse 리모컨';
+  $('lamp').className=on?'on':busy()?'busy':'';
+  $('title').textContent={on:'Muse가 켜져 있어요',open:'Muse가 켜져 있어요',off:'Muse가 꺼져 있어요',starting:'켜는 중이에요',stopping:'끄는 중이에요',saving:'설정을 적용하는 중이에요'}[p];
+  $('sub').textContent=p==='open'?'접속 키 없이 열려 있어요. 껐다가 여기서 다시 켜 주세요.'
+    :on?(S.applied?`${model(S.applied.model)?.label??S.applied.model} · ${S.applied.context}K`:'이 앱 밖에서 켜서 설정을 알 수 없어요.')
+    :p==='starting'?'보통 1분 안에 끝나요. 화면을 닫아도 계속 켜져요.':p==='off'?'코딩은 Claude가 대신 맡아요.':'';
+  $('power').setAttribute('aria-checked',on||p==='starting');$('power').disabled=busy()||sending;
+  $('error').hidden=!S.error;$('error').textContent=S.error||'';
+  $('gpu').hidden=!g;
+  if(g){
+    $('gname').textContent=g.name;
+    const items=[['연산',g.load+'%',g.load],['그래픽 메모리',gb(g.mem_used).replace('GB','')+' / '+gb(g.mem_total),g.mem_used/g.mem_total*100],['전력',g.power+'W / '+g.power_limit+'W',g.power/g.power_limit*100],['온도',g.temp+'°C',g.temp]];
+    $('gauges').replaceChildren(...items.map(([n,v,w])=>{const d=document.createElement('div'),s=text('span',n),b=document.createElement('div'),i=document.createElement('i');s.className='soft';b.className='bar';i.style.width=Math.min(100,w)+'%';b.append(i);d.append(s,text('b',v),b);return d}));
+  }
+  paintBar();
+}
+function receive(next){
+  const clean=!S||same(draft,S.settings);S=next;
+  if(!built)build();
+  if(clean){draft={...S.settings};if(!$('form').contains(document.activeElement)||document.activeElement.type==='checkbox')paintForm()}
+  paint();
+}
+function offline(){
+  $('lamp').className='';$('title').textContent='PC에 연결할 수 없어요';
+  $('sub').textContent='PC가 꺼졌거나 절전 중일 수 있어요. 이 기기의 Tailscale도 확인해 주세요.';
+  $('power').disabled=true;$('gpu').hidden=true;$('bar').hidden=true;
+}
+async function refresh(){
+  if(!sending){try{const n=await call('/api/state');if(!sending)receive(n)}catch(e){if(e.shown){$('title').textContent=e.message;$('power').disabled=true}else offline()}}
+}
+async function act(path,body){
+  sending=true;paint();
+  try{const n=await call(path,body);sending=false;if(path==='/api/settings'){draft={...n.settings};S=n;paintForm()}receive(n)}
+  catch(e){sending=false;S.error=e.shown?e.message:'PC에 연결하지 못했어요. 잠시 뒤 다시 눌러 주세요.';paint()}
+}
+function ask(message,yes){
+  $('askmsg').textContent=message;$('yes').textContent=yes;$('ask').showModal();
+  return new Promise(done=>{$('yes').onclick=()=>{$('ask').close('yes')};$('no').onclick=()=>{$('ask').close('')};$('ask').onclose=()=>{done($('ask').returnValue==='yes');$('ask').returnValue=''}});
+}
+const working=()=>S.gpu&&S.gpu.load>=30;
+$('power').onclick=async()=>{
+  if(running()){if(!working()||await ask('GPU가 일하고 있어요. Muse가 답하는 중이면 그 작업은 끊겨요.','끄기'))act('/api/off',{});return}
+  if(!same(draft,S.settings)){act('/api/settings',{settings:draft}).then(()=>{if(!S.error)act('/api/on',{})});return}
+  act('/api/on',{});
+};
+$('apply').onclick=async()=>{
+  const restart=!!$('apply').dataset.restart;
+  if(restart&&working()&&!await ask('GPU가 일하고 있어요. Muse가 답하는 중이면 그 작업은 끊겨요.','다시 켜기'))return;
+  act('/api/settings',{settings:draft,restart});
+};
+$('undo').onclick=()=>{draft={...S.settings};paintForm()};
+$('form').onsubmit=e=>e.preventDefault();
+$('form').oninput=e=>{
+  const t=e.target,v=t.value,g=S.gpu;
+  if(t.name==='model'){draft.model=v;draft.context=model(v).default_context}
+  else if(t.name==='context')draft.context=+v;
+  else if(t.id==='vram')draft.vram_mib=+v+512>g.mem_total?0:+v;
+  else if(t.id==='watt')draft.power_w=Math.abs(+v-g.power_default)<5?0:+v;
+  else if(t.id==='idle')draft.idle_min=+v;
+  else if(t.id==='autostart')draft.autostart=t.checked;
+  else if(t.id==='thinking')draft.thinking=v;
+  else if(t.id==='temp')draft.temperature=+v<0?null:+(+v).toFixed(1);
+  const focus=t.name==='context'?draft.context:null;
+  paintForm();
+  if(focus)document.querySelector(`[name=context][value="${focus}"]`).focus();
+};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+refresh();setInterval(()=>{if(!document.hidden)refresh()},3000);
+</script>
+</body>
+</html>

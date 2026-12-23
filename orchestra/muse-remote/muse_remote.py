@@ -1,0 +1,368 @@
+"""Muse 리모컨: a small web app that turns Strata's Muse on and off and sets its limits.
+
+Listens on 127.0.0.1 only. Other devices reach it through `tailscale serve`, which adds
+the Tailscale-User-Login header; requests from any other login are refused.
+Standard library only.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+LAUNCH_KEYS = ("model", "context", "vram_mib", "idle_min", "temperature", "thinking")
+THINKING = {"short": 1024, "medium": 4096, "long": None}
+IDLE_CHOICES = (0, 10, 30, 60, 120)
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/icon.png": ("icon.png", "image/png"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+}
+
+
+def write_json(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def read_json(path, default):
+    try:
+        return json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return default
+
+
+class Muse:
+    def __init__(self, config, data_dir, start_timeout=900):
+        self.config = config
+        self.data = Path(data_dir)
+        self.data.mkdir(parents=True, exist_ok=True)
+        self.start_timeout = start_timeout
+        self.models = {m["id"]: m for m in config["models"]}
+        self.job = threading.Lock()
+        self.phase = None  # "starting" / "stopping" while a job runs
+        self.error = None
+        self.gpu_cache = (0.0, None)
+        self.gpu_lock = threading.Lock()
+        first = config["models"][0]
+        self.settings = {
+            "model": first["id"], "context": first["default_context"], "vram_mib": 0,
+            "power_w": 0, "idle_min": 0, "temperature": None, "thinking": "long",
+            "autostart": False,
+        }
+        saved = read_json(self.data / "settings.json", {})
+        try:
+            self.settings = self.validate(saved)
+        except ValueError as err:
+            self.error = f"저장된 설정을 읽지 못해 기본값으로 시작했어요: {err}"
+        self.applied = read_json(self.data / "applied.json", None)
+
+    # ---- settings
+    def validate(self, changes):
+        if not isinstance(changes, dict):
+            raise ValueError("설정 형식이 잘못됐어요.")
+        unknown = set(changes) - set(self.settings)
+        if unknown:
+            raise ValueError(f"모르는 설정이에요: {', '.join(sorted(unknown))}")
+        s = {**self.settings, **changes}
+        if s["model"] not in self.models:
+            raise ValueError("없는 모델이에요.")
+        if s["context"] not in self.models[s["model"]]["contexts"]:
+            raise ValueError("이 모델에서 고를 수 없는 기억 길이예요.")
+        for key in ("vram_mib", "power_w"):
+            if type(s[key]) is not int or s[key] < 0:
+                raise ValueError("한도 값이 잘못됐어요.")
+        if s["idle_min"] not in IDLE_CHOICES:
+            raise ValueError("자동 끄기 시간이 잘못됐어요.")
+        if s["thinking"] not in THINKING:
+            raise ValueError("생각 길이가 잘못됐어요.")
+        t = s["temperature"]
+        if t is not None and (type(t) not in (int, float) or not 0 <= t <= 1.5):
+            raise ValueError("창의성 값이 잘못됐어요.")
+        if type(s["autostart"]) is not bool:
+            raise ValueError("자동 시작 값이 잘못됐어요.")
+        gpu = self.gpu()
+        if gpu and s["vram_mib"] and not 4096 <= s["vram_mib"] <= gpu["mem_total"]:
+            raise ValueError("그래픽 메모리 한도가 범위를 벗어났어요.")
+        if gpu and s["power_w"] and not gpu["power_min"] <= s["power_w"] <= gpu["power_max"]:
+            raise ValueError("전력 한도가 범위를 벗어났어요.")
+        return s
+
+    def save(self, changes):
+        self.settings = self.validate(changes)
+        write_json(self.data / "settings.json", self.settings)
+
+    def set_applied(self, value):
+        self.applied = value
+        write_json(self.data / "applied.json", value)
+
+    # ---- status
+    def probe(self):
+        """'on' = answers and asks for a key, 'open' = answers without a key, 'off' = no answer."""
+        try:
+            with urllib.request.urlopen(self.config["muse_url"] + "/v1/models", timeout=3):
+                return "open"
+        except urllib.error.HTTPError as err:
+            return "on" if err.code in (401, 403) else "off"
+        except OSError:
+            return "off"
+
+    def gpu(self):
+        with self.gpu_lock:
+            at, value = self.gpu_cache
+            if time.monotonic() - at < 1.5:
+                return value
+            fields = ("name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,"
+                      "power.limit,power.min_limit,power.max_limit,power.default_limit")
+            try:
+                out = subprocess.run(
+                    [self.config["nvidia_smi"], f"--query-gpu={fields}", "--format=csv,noheader,nounits"],
+                    capture_output=True, text=True, timeout=10, creationflags=NO_WINDOW, check=True).stdout
+                name, *nums = [p.strip() for p in out.splitlines()[0].split(",")]
+                nums = [round(float(n)) for n in nums]
+                keys = ("load", "mem_used", "mem_total", "temp", "power", "power_limit",
+                        "power_min", "power_max", "power_default")
+                value = {"name": name, **dict(zip(keys, nums))}
+            except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+                value = None
+            self.gpu_cache = (time.monotonic(), value)
+            return value
+
+    def power_ready(self):
+        return Path(os.path.expandvars(self.config["power_request_file"])).parent.is_dir()
+
+    def state(self):
+        phase = self.phase or self.probe()
+        # Muse was stopped outside the app: the remembered launch settings no longer hold.
+        if phase == "off" and self.applied is not None:
+            self.set_applied(None)
+        return {
+            "phase": phase, "error": self.error, "settings": self.settings, "applied": self.applied,
+            "gpu": self.gpu(), "power_ready": self.power_ready(),
+            "sampling": bool(self.config.get("sampling_supported")),
+            "models": [{k: m.get(k) for k in ("id", "label", "detail", "contexts", "default_context", "slow_from")}
+                       for m in self.config["models"]],
+        }
+
+    # ---- actions
+    def strata(self, args, timeout):
+        # A file, not a pipe: the server Strata leaves running would hold a pipe open.
+        log = self.data / "strata.log"
+        with open(log, "wb") as out:
+            code = subprocess.run([*self.config["strata"], *args], stdin=subprocess.DEVNULL, stdout=out,
+                                  stderr=subprocess.STDOUT, timeout=timeout, creationflags=NO_WINDOW).returncode
+        text = log.read_text(encoding="utf-8", errors="replace")
+        lines = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", ln).strip() for ln in text.splitlines()]
+        return code, " ".join([ln for ln in lines if ln][-3:])[:400]
+
+    def launch_args(self, s):
+        model = self.models[s["model"]]
+        args = ["launch", "--preset", self.config["preset"], *model["args"], "--context", f"{s['context']}k"]
+        gpu = self.gpu()
+        if s["vram_mib"]:
+            if not gpu:
+                raise RuntimeError("그래픽카드 정보를 읽지 못해 메모리 한도를 걸 수 없어요.")
+            args += ["--vram-reserve-mib", str(gpu["mem_total"] - s["vram_mib"])]
+        if s["idle_min"]:
+            args += ["--set", f"idle-unload={s['idle_min'] * 60}"]
+        return [*args, "--restart", "--yes", "--no-tui"]
+
+    def write_run_defaults(self, s):
+        if not self.config.get("sampling_supported"):
+            return
+        path = Path(os.path.expandvars(self.config["run_defaults"]))
+        data = read_json(path, {})
+        sampling = data.setdefault("sampling", {})
+        for box, key, value in ((sampling, "temperature", s["temperature"]),
+                                (data, "reasoning_budget_tokens", THINKING[s["thinking"]])):
+            if value is None:
+                box.pop(key, None)
+            else:
+                box[key] = value
+        if not sampling:
+            del data["sampling"]
+        write_json(path, data)
+
+    def set_power(self, watts):
+        """Ask the elevated scheduled task to set the limit. 0 = the card's default."""
+        gpu = self.gpu()
+        if not gpu or not self.power_ready():
+            return
+        target = watts or gpu["power_default"]
+        if gpu["power_limit"] == target:
+            return
+        Path(os.path.expandvars(self.config["power_request_file"])).write_text(str(target), encoding="ascii")
+        subprocess.run(["schtasks", "/run", "/tn", self.config["power_task"]], capture_output=True,
+                       timeout=20, creationflags=NO_WINDOW, check=True)
+        for _ in range(20):
+            time.sleep(0.5)
+            self.gpu_cache = (0.0, None)
+            now = self.gpu()
+            if now and now["power_limit"] == target:
+                return
+        raise RuntimeError("전력 한도가 적용되지 않았어요. PC에서 전력 조절 설정을 다시 해 주세요.")
+
+    def wait_for(self, wanted, timeout):
+        end = time.monotonic() + timeout
+        while time.monotonic() < end:
+            if self.probe() in wanted:
+                return True
+            time.sleep(1)
+        return False
+
+    def stop_strata(self):
+        for args in (["launch", "--stop", "--preset", self.config["preset"]], ["launch", "--stop"]):
+            _, tail = self.strata(args, 120)
+            if self.wait_for(("off",), 20):
+                self.set_applied(None)
+                return
+        raise RuntimeError(f"Muse가 꺼지지 않았어요. {tail}")
+
+    def _start(self):
+        s = dict(self.settings)
+        self.write_run_defaults(s)
+        code, tail = self.strata(self.launch_args(s), self.start_timeout)
+        if code:
+            raise RuntimeError(f"Muse를 켜지 못했어요. {tail}")
+        if not self.wait_for(("on", "open"), self.start_timeout):
+            raise RuntimeError(f"Muse가 제시간에 켜지지 않았어요. {tail}")
+        if self.probe() == "open":
+            self.stop_strata()
+            raise RuntimeError("접속 키 없이 열려서 안전하게 다시 껐어요. PC의 프리셋에 키가 있는지 확인해 주세요.")
+        self.set_applied({k: s[k] for k in LAUNCH_KEYS})
+        self.set_power(s["power_w"])
+
+    def _stop(self):
+        self.stop_strata()
+        self.set_power(0)
+
+    def run(self, phase, action):
+        """Start one background job. False when another one is still running."""
+        if not self.job.acquire(blocking=False):
+            return False
+        self.phase, self.error = phase, None
+
+        def work():
+            try:
+                action()
+            except subprocess.TimeoutExpired:
+                self.error = "Strata가 너무 오래 응답하지 않았어요."
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as err:
+                self.error = str(err)
+            finally:
+                self.phase = None
+                self.job.release()
+
+        threading.Thread(target=work, daemon=True).start()
+        return True
+
+    def start(self):
+        return self.run("starting", self._start)
+
+    def stop(self):
+        return self.run("stopping", self._stop)
+
+    def update(self, changes, restart):
+        if self.phase:
+            return False
+        self.save(changes)
+        if self.probe() == "off":
+            return True
+        if restart:
+            return self.start()
+        return self.run("saving", lambda: self.set_power(self.settings["power_w"]))
+
+
+def make_handler(muse):
+    config = muse.config
+    port = config["port"]
+    local_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    remote_hosts = {h.lower() for h in config["allowed_hosts"]}
+    logins = {x.lower() for x in config["allowed_logins"]}
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "MuseRemote"
+
+        def log_message(self, *args):
+            pass
+
+        def allowed(self):
+            host = (self.headers.get("Host") or "").lower()
+            login = self.headers.get("Tailscale-User-Login")
+            if host in local_hosts and login is None and "X-Forwarded-For" not in self.headers:
+                return True
+            return host.rsplit(":", 1)[0] in remote_hosts and (login or "").lower() in logins
+
+        def send(self, code, body, kind="application/json; charset=utf-8"):
+            if not isinstance(body, bytes):
+                body = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if not self.allowed():
+                return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
+            if self.path == "/api/state":
+                return self.send(200, muse.state())
+            if self.path in STATIC:
+                name, kind = STATIC[self.path]
+                return self.send(200, (HERE / name).read_bytes(), kind)
+            self.send(404, {"error": "없는 주소예요."})
+
+        def do_POST(self):
+            # The custom header makes browsers block the call from any other site.
+            if not self.allowed() or self.headers.get("X-Muse-Remote") != "1":
+                return self.send(403, {"error": "이 기기나 계정은 쓸 수 없어요."})
+            try:
+                size = int(self.headers.get("Content-Length") or 0)
+                if size > 10_000:
+                    raise ValueError("요청이 너무 커요.")
+                body = json.loads(self.rfile.read(size) or b"{}")
+                if self.path == "/api/on":
+                    ok = muse.start()
+                elif self.path == "/api/off":
+                    ok = muse.stop()
+                elif self.path == "/api/settings":
+                    ok = muse.update(body["settings"], body.get("restart") is True)
+                else:
+                    return self.send(404, {"error": "없는 주소예요."})
+            except (ValueError, KeyError, TypeError) as err:
+                return self.send(400, {"error": str(err) or "잘못된 요청이에요."})
+            if not ok:
+                return self.send(409, {"error": "앞의 작업이 끝난 뒤에 다시 눌러 주세요."})
+            self.send(202, muse.state())
+
+    return Handler
+
+
+def main():
+    config = read_json(HERE / "config.json", None)
+    if config is None:
+        sys.exit("config.json이 없어요. config.example.json을 복사해서 채워 주세요.")
+    muse = Muse(config, HERE / "data")
+    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), make_handler(muse))
+    if muse.settings["autostart"] and muse.probe() == "off":
+        muse.start()
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

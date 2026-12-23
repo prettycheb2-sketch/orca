@@ -1,0 +1,158 @@
+"""Runs the app against a fake Strata and a fake nvidia-smi. `python3 test_muse_remote.py`"""
+import http.client
+import json
+import os
+import socket
+import stat
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import muse_remote
+
+FAKE_STRATA = '''#!{py}
+import sys, os, json, subprocess, time, pathlib
+home = pathlib.Path({home!r}); args = sys.argv[1:]
+with open(home / "calls", "a") as f: f.write(json.dumps(args) + "\\n")
+pid = home / "pid"
+def kill():
+    if pid.exists():
+        os.kill(int(pid.read_text()), 9); pid.unlink()
+if "--stop" in args: kill(); sys.exit()
+if (home / "fail").exists(): print("not enough memory"); sys.exit(3)
+kill()
+code = 200 if (home / "nokey").exists() else 401
+src = """
+import http.server
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(s): s.send_response(%d); s.send_header("Content-Length","0"); s.end_headers()
+    def log_message(s,*a): pass
+http.server.HTTPServer.allow_reuse_address=True
+http.server.HTTPServer(("127.0.0.1",{port}),H).serve_forever()""" % code
+time.sleep(float(os.environ.get("FAKE_DELAY", "0.3")))
+p = subprocess.Popen([sys.executable, "-c", src], start_new_session=True)
+pid.write_text(str(p.pid)); print("serving")
+'''
+FAKE_SMI = '#!/bin/sh\necho "NVIDIA GeForce RTX 5080, 12, 15012, 16303, 51, 88.4, 360.00, 250.00, 400.00, 360.00"\n'
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def script(path, body):
+    path.write_text(body)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    return str(path)
+
+
+def make(home, port=None):
+    home = Path(home)
+    muse_port = free_port()
+    config = json.loads((Path(__file__).parent / "config.example.json").read_text(encoding="utf-8"))
+    config.update(port=port or free_port(), allowed_logins=["me@example.com"], allowed_hosts=["pc.ts.net"],
+                  strata=[script(home / "strata", FAKE_STRATA.format(py=sys.executable, home=str(home), port=muse_port))],
+                  nvidia_smi=script(home / "smi", FAKE_SMI), muse_url=f"http://127.0.0.1:{muse_port}",
+                  run_defaults=str(home / "run-defaults.json"), sampling_supported=True,
+                  power_request_file=str(home / "missing" / "limit.txt"))
+    muse = muse_remote.Muse(config, home / "data", start_timeout=20)
+    server = ThreadingHTTPServer(("127.0.0.1", config["port"]), muse_remote.make_handler(muse))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return muse, server
+
+
+class Remote(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.muse, self.server = make(self.home)
+        self.port = self.muse.config["port"]
+
+    def tearDown(self):
+        self.wait()
+        self.muse.strata(["launch", "--stop"], 10)
+        self.server.shutdown()
+        self.server.server_close()
+        self.tmp.cleanup()
+
+    def wait(self):
+        end = time.time() + 30
+        while self.muse.phase and time.time() < end:
+            time.sleep(0.05)
+
+    def call(self, method, path, body=None, **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {"X-Muse-Remote": "1", **{k.replace("_", "-"): v for k, v in headers.items()}}
+        c.request(method, path, json.dumps(body) if body is not None else None, h)
+        r = c.getresponse()
+        data = r.read()
+        return r.status, (json.loads(data) if "json" in r.getheader("Content-Type") else data)
+
+    def calls(self):
+        return [json.loads(x) for x in (self.home / "calls").read_text().splitlines()]
+
+    def test_on_then_off(self):
+        self.assertEqual(self.call("POST", "/api/on", {})[0], 202)
+        self.assertEqual(self.call("POST", "/api/off", {})[0], 409)
+        self.wait()
+        state = self.call("GET", "/api/state")[1]
+        self.assertEqual((state["phase"], state["error"], state["applied"]["context"]), ("on", None, 128))
+        self.call("POST", "/api/off", {})
+        self.wait()
+        state = self.call("GET", "/api/state")[1]
+        self.assertEqual((state["phase"], state["error"], state["applied"]), ("off", None, None))
+
+    def test_settings_reach_strata(self):
+        (self.home / "run-defaults.json").write_text('{"aliases": ["keep"], "sampling": {"top_p": 0.9}}')
+        self.call("POST", "/api/on", {})
+        self.wait()
+        change = {"model": "Q4", "context": 32, "vram_mib": 12288, "idle_min": 30, "temperature": 0.4, "thinking": "short"}
+        self.assertEqual(self.call("POST", "/api/settings", {"settings": change, "restart": True})[0], 202)
+        self.wait()
+        args = self.calls()[-1]
+        self.assertEqual(args[args.index("--vram-reserve-mib") + 1], str(16303 - 12288))
+        self.assertEqual(args[args.index("--context") + 1], "32k")
+        self.assertIn("idle-unload=1800", args)
+        self.assertEqual(json.loads((self.home / "run-defaults.json").read_text()),
+                         {"aliases": ["keep"], "sampling": {"top_p": 0.9, "temperature": 0.4}, "reasoning_budget_tokens": 1024})
+        self.assertEqual(muse_remote.Muse(self.muse.config, self.home / "data").settings["model"], "Q4")
+
+    def test_bad_settings_are_refused(self):
+        for bad in ({"model": "x"}, {"context": 7}, {"vram_mib": 99999}, {"vram_mib": "1"}, {"power_w": 900},
+                    {"power_w": True}, {"temperature": 9}, {"nope": 1}, {"model": "Q4", "context": 128}, []):
+            self.assertEqual(self.call("POST", "/api/settings", {"settings": bad})[0], 400, bad)
+
+    def test_failure_is_shown(self):
+        (self.home / "fail").touch()
+        self.call("POST", "/api/on", {})
+        self.wait()
+        self.assertIn("not enough memory", self.call("GET", "/api/state")[1]["error"])
+
+    def test_server_without_key_is_stopped(self):
+        (self.home / "nokey").touch()
+        self.call("POST", "/api/on", {})
+        self.wait()
+        state = self.call("GET", "/api/state")[1]
+        self.assertEqual(state["phase"], "off")
+        self.assertIn("키 없이", state["error"])
+
+    def test_only_the_owner_gets_in(self):
+        get = lambda **h: self.call("GET", "/api/state", **h)[0]
+        self.assertEqual(get(), 200)
+        self.assertEqual(get(Host="pc.ts.net:8090", Tailscale_User_Login="me@example.com"), 200)
+        self.assertEqual(get(Host="pc.ts.net:8090", Tailscale_User_Login="other@example.com"), 403)
+        self.assertEqual(get(Host="pc.ts.net:8090"), 403)
+        self.assertEqual(get(Host="evil.example"), 403)
+        self.assertEqual(get(X_Forwarded_For="1.2.3.4"), 403)
+        self.assertEqual(self.call("POST", "/api/off", {}, X_Muse_Remote="0")[0], 403)
+        self.assertEqual(self.call("GET", "/config.json")[0], 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
