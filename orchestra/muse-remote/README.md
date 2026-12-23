@@ -9,7 +9,7 @@ PC의 Strata(Muse)를 폰, 맥, PC 브라우저에서 켜고 끄고 조절하는
 
 1. 이 폴더를 `%LOCALAPPDATA%\MuseRemote`에 복사하고 `config.example.json`을 `config.json`으로 복사해 채워요.
    - `strata`: 실행 파일의 전체 경로
-   - `models[].args`: `strata launch`에 넘길 모델 인자
+   - `models[].args`: `strata launch`에 넘길 모델 인자. `--family glimmer`를 빼면 이름이 같은 다른 큰 모델을 내려받을 수 있어요.
    - `models[].preset`: 기본 프리셋이 아닌 모델이 쓸 이름
    - `allowed_logins`: 접속을 허용할 Tailscale 계정
    - `preset`: 접속 키가 걸린 프리셋. 키 없이 열리면 앱이 바로 꺼요.
