@@ -32,7 +32,7 @@ button,select,input{font:inherit;color:inherit}
 #gauges{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:14px}
 #gauges b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
 .bar{height:6px;border-radius:3px;background:var(--track);overflow:hidden;margin-top:6px}.bar i{display:block;height:100%;background:var(--ink);transition:width .6s}
-.cols{display:grid;gap:16px}
+.cols,.col{display:grid;gap:16px}.row .act{flex:1;padding:11px 8px}
 @media(min-width:800px){.cols{grid-template-columns:1fr 1fr;align-items:start}}
 @media(max-width:560px){#gauges{grid-template-columns:1fr 1fr}}
 fieldset{border:0;padding:0;margin:18px 0 0;min-width:0}legend,.label{padding:0;font-weight:600;font-size:15px}
@@ -76,7 +76,7 @@ dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
         <fieldset><label class="label" for="thinking">답하기 전에 생각하는 길이</label>
           <select id="thinking"><option value="short">짧게 (빨리 답해요)</option><option value="medium">보통</option><option value="long">제한 없음</option></select></fieldset>
       </div></section>
-    <section><h2>GPU 한도</h2>
+    <div class="col"><section><h2>GPU 한도</h2>
       <fieldset><div class="top"><label class="label" for="vram">그래픽 메모리</label><output id="vramout"></output></div>
         <input type="range" id="vram" step="512"><p class="soft">줄이면 게임이나 영상 편집에 메모리가 남지만, 모델 일부가 램으로 넘어가 느려져요.</p></fieldset>
       <fieldset id="powerbox"><div class="top"><label class="label" for="watt">최대 연산량 (전력)</label><output id="wattout"></output></div>
@@ -85,6 +85,11 @@ dialog div{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
         <select id="idle"><option value="0">비우지 않기</option><option value="10">10분 뒤</option><option value="30">30분 뒤</option><option value="60">1시간 뒤</option><option value="120">2시간 뒤</option></select>
         <p class="soft" style="margin-top:8px">비운 뒤 첫 질문은 모델을 다시 불러오느라 오래 걸려요.</p></fieldset>
       <label class="check"><input type="checkbox" id="autostart"><span>PC를 켜고 로그인하면 Muse도 켜기</span></label></section>
+    <section><h2>PC 화면</h2>
+      <label class="check"><input type="checkbox" id="screenauto"><span>Muse가 켜져 있으면 화면 자동으로 끄기</span></label>
+      <select id="screenmin" aria-label="화면을 끌 때까지의 시간"><option value="1">1분 동안 PC를 안 쓰면</option><option value="3">3분 동안 PC를 안 쓰면</option><option value="5">5분 동안 PC를 안 쓰면</option><option value="10">10분 동안 PC를 안 쓰면</option><option value="30">30분 동안 PC를 안 쓰면</option></select>
+      <div class="row" style="margin-top:14px"><button type="button" class="act" id="screenoff">지금 화면 끄기</button><button type="button" class="act" id="screenon">화면 켜기</button></div>
+      <p class="soft" id="screennote" style="margin-top:10px"></p></section></div>
   </form>
   <section id="pc" hidden><h2>PC 전원</h2><div class="row"><button class="act" id="sleep">절전</button><button class="act" id="shutdown">종료</button></div>
     <p class="soft" style="margin-top:10px">Muse가 켜져 있는 동안에는 PC가 스스로 잠들지 않아요. 밖에서 다시 켜려면 종료보다 절전이 빠르고 확실해요.</p></section>
@@ -137,6 +142,7 @@ function paintForm(){
   $('wattout').textContent=draft.power_w?draft.power_w+'W':g?'기본 '+g.power_default+'W':'';
   $('wattnote').textContent=S.power_ready?'낮추면 조용하고 시원해지지만 답이 느려져요. Muse가 켜져 있는 동안만 적용되고, 끄면 원래대로 돌아가요.':'PC에서 관리자 허용을 한 번 해야 쓸 수 있어요.';
   $('idle').value=draft.idle_min;$('autostart').checked=draft.autostart;
+  $('screenauto').checked=draft.screen_auto;$('screenmin').value=draft.screen_min;$('screenmin').disabled=!draft.screen_auto;
   $('thinking').value=draft.thinking;$('temp').value=draft.temperature??-0.1;
   $('tempout').textContent=draft.temperature===null?'기본값':draft.temperature.toFixed(1);
   paintBar();
@@ -162,6 +168,8 @@ function paint(){
   $('power').setAttribute('aria-checked',on||p==='starting');$('power').disabled=busy()||sending;
   $('error').hidden=!S.error;$('error').textContent=S.error||'';
   $('wake').hidden=true;$('form').hidden=false;$('pc').hidden=!S.hub;$('sleep').disabled=$('shutdown').disabled=busy()||sending;
+  $('screenoff').disabled=$('screenon').disabled=!S.screen_ready||sending;
+  $('screennote').textContent=S.screen_ready?'화면만 꺼지고 PC와 Muse는 계속 일해요. 마우스나 키보드를 건드리면 바로 켜져요. 영상을 보는 중에는 자동으로 끄지 않아요.':'PC에 로그인되어 있어야 화면을 켜고 끌 수 있어요.';
   $('gpu').hidden=!g;
   if(g){
     $('gname').textContent=g.name;
@@ -225,6 +233,8 @@ $('wakebtn').onclick=async()=>{
 };
 $('sleep').onclick=async()=>{if(await ask('Muse를 끄고 PC를 절전으로 바꿀까요? PC에서 하던 다른 작업도 멈춰요.','절전'))act('/api/pc/sleep',{})};
 $('shutdown').onclick=async()=>{if(await ask('Muse를 끄고 PC를 종료할까요? 저장하지 않은 작업이 있으면 PC가 종료되지 않고 기다릴 수 있어요.','종료'))act('/api/pc/shutdown',{})};
+$('screenoff').onclick=()=>act('/api/screen/off',{});
+$('screenon').onclick=()=>act('/api/screen/on',{});
 $('undo').onclick=()=>{draft={...S.settings};paintForm()};
 $('form').onsubmit=e=>e.preventDefault();
 $('form').oninput=e=>{
@@ -234,6 +244,8 @@ $('form').oninput=e=>{
   else if(t.id==='vram')draft.vram_mib=+v+512>g.mem_total?0:+v;
   else if(t.id==='watt')draft.power_w=Math.abs(+v-g.power_default)<5?0:+v;
   else if(t.id==='idle')draft.idle_min=+v;
+  else if(t.id==='screenauto')draft.screen_auto=t.checked;
+  else if(t.id==='screenmin')draft.screen_min=+v;
   else if(t.id==='autostart')draft.autostart=t.checked;
   else if(t.id==='thinking')draft.thinking=v;
   else if(t.id==='temp')draft.temperature=+v<0?null:+(+v).toFixed(1);

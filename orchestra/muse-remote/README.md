@@ -3,6 +3,7 @@
 PC의 Strata(Muse)를 폰, 맥, PC 브라우저에서 켜고 끄고 조절하는 작은 웹앱이에요. Python 표준 라이브러리만 써요.
 
 - 켜기/끄기, 모델, 기억 길이, 그래픽 메모리 한도(`GLIMMER_VRAM_GIB`), 전력 한도, 안 쓸 때 메모리 비우기
+- Muse가 켜져 있고 PC를 안 쓰면 모니터만 끄기(켜고 끌 수 있어요), 지금 화면 끄기/켜기. 윈도우에 로그인되어 있어야 해요.
 - 창의성과 생각 길이는 `config.json`의 `sampling_supported`가 `true`일 때만 보여요. 생각 길이는 Strata의 `run-defaults.json`, 창의성은 `launch_dir`의 실행 설정에 저장돼요.
 
 ## 설치 (윈도우 PC)

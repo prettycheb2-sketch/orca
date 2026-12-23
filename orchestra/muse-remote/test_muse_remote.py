@@ -207,6 +207,45 @@ class Remote(unittest.TestCase):
         hub_server.shutdown()
         hub_server.server_close()
 
+    def test_screen(self):
+        self.assertEqual(self.call("POST", "/api/screen/off", {})[0], 400)  # nobody signed in
+        self.assertFalse(self.call("GET", "/api/screen")[1]["helper"])
+        self.assertEqual(self.call("POST", "/api/screen/off", {})[1]["screen_ready"], True)
+        self.call("POST", "/api/settings", {"settings": {"screen_auto": False, "screen_min": 10}})
+        self.assertEqual(self.call("GET", "/api/screen")[1],
+                         {"muse_on": False, "auto": False, "minutes": 10, "request": {"id": 1, "action": "off"}, "helper": True})
+        self.assertEqual(self.call("POST", "/api/settings", {"settings": {"screen_min": 7}})[0], 400)
+
+    def test_screen_turns_off_once_per_idle_spell(self):
+        s = muse_remote.Screen.__new__(muse_remote.Screen)
+        want = {"muse_on": True, "auto": True, "minutes": 5, "request": {"id": 0, "action": None}}
+        used, now, busy, done = [1000], [1000 + 299_000], [False], []
+        s.handled, s.ask, s.last_input, s.in_use = None, lambda: want, lambda: used[0], lambda: busy[0]
+        s.kernel32 = type("K", (), {"GetTickCount": staticmethod(lambda: now[0])})
+        s.on = lambda: done.append("on")
+
+        def off():
+            s.handled = used[0]
+            done.append("off")
+        s.off = off
+        s.step(None)
+        self.assertEqual(done, [])
+        now[0] += 2000
+        busy[0] = True
+        s.step(0)
+        self.assertEqual(done, [])
+        busy[0] = False
+        s.step(0)
+        s.step(0)
+        self.assertEqual(done, ["off"])
+        want["request"] = {"id": 1, "action": "on"}
+        self.assertEqual(s.step(0), 1)
+        self.assertEqual(done, ["off", "on"])
+        want["muse_on"], used[0] = False, now[0]
+        now[0] += 900_000
+        s.step(1)
+        self.assertEqual(done, ["off", "on"])
+
     def test_magic_packet(self):
         packet = hub.magic_packet("aa:bb-CC:dd:ee:0F")
         self.assertEqual((len(packet), packet[:12]), (102, b"\xff" * 6 + bytes.fromhex("aabbccddee0f")))

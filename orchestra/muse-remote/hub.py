@@ -17,7 +17,8 @@ from http.server import ThreadingHTTPServer
 
 from muse_remote import HERE, Handler, read_json
 
-FORWARDED = ("/api/on", "/api/off", "/api/settings", "/api/pc/sleep", "/api/pc/shutdown")
+FORWARDED = ("/api/on", "/api/off", "/api/settings", "/api/pc/sleep", "/api/pc/shutdown",
+             "/api/screen/off", "/api/screen/on")
 WAKE_LIMIT = 240
 
 

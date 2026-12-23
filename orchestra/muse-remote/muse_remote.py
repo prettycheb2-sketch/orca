@@ -22,6 +22,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 LAUNCH_KEYS = ("model", "context", "vram_mib", "idle_min", "temperature", "thinking")
 THINKING = {"short": 1024, "medium": 4096, "long": None}
 IDLE_CHOICES = (0, 10, 30, 60, 120)
+SCREEN_CHOICES = (1, 3, 5, 10, 30)
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/icon.png": ("icon.png", "image/png"),
@@ -111,6 +112,73 @@ class PC:
         subprocess.run(["shutdown", "/s", "/t", "0"], check=True, timeout=20, creationflags=NO_WINDOW)
 
 
+class Screen:
+    """Turns the PC's monitors off while Muse is on and nobody uses the PC. The PC and Muse keep running.
+
+    Only a process in the signed-in user's session can do this, so it works as a client of the app: a thread
+    when the app itself runs there, or a second copy of the program when the app was started at boot.
+    """
+    def __init__(self, port):
+        self.url = f"http://127.0.0.1:{port}/api/screen"
+        self.user32, self.kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+        self.handled = None  # the last input we already turned the screen off for
+
+    def in_user_session(self):
+        session = ctypes.c_ulong()
+        self.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+        return session.value != 0
+
+    def ask(self):
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(self.url, timeout=10) as r:
+            return json.loads(r.read())
+
+    def last_input(self):
+        info = (ctypes.c_uint * 2)(8, 0)  # LASTINPUTINFO
+        self.user32.GetLastInputInfo(ctypes.byref(info))
+        return info[1]
+
+    def in_use(self):
+        """True while a video, call or game asks Windows to keep the display on."""
+        flags = ctypes.c_ulong()
+        ctypes.WinDLL("powrprof").CallNtPowerInformation(16, None, 0, ctypes.byref(flags), 4)  # SystemExecutionState
+        return bool(flags.value & 2)  # ES_DISPLAY_REQUIRED
+
+    def off(self):
+        self.handled = self.last_input()
+        # WM_SYSCOMMAND, SC_MONITORPOWER, 2 = off. To every window, without waiting for a stuck one.
+        self.user32.SendMessageTimeoutW(ctypes.c_void_p(0xFFFF), 0x0112, ctypes.c_size_t(0xF170), ctypes.c_ssize_t(2),
+                                        0x0002, 1000, None)
+
+    def on(self):
+        for step in (1, -1):  # a tiny mouse move wakes the monitors
+            self.user32.mouse_event(0x0001, step, 0, 0, 0)
+
+    def step(self, last_request):
+        want = self.ask()
+        request = want["request"]
+        if last_request is not None and request["id"] != last_request:
+            (self.off if request["action"] == "off" else self.on)()
+        elif want["auto"] and want["muse_on"]:
+            used = self.last_input()
+            idle = ((self.kernel32.GetTickCount() - used) & 0xFFFFFFFF) / 1000
+            if used != self.handled and idle >= want["minutes"] * 60 and not self.in_use():
+                self.off()
+        return request["id"]
+
+    def loop(self):
+        last, answered, clock = None, time.monotonic(), time.time()
+        while time.monotonic() - answered < 60:
+            if time.time() - clock > 90:  # the PC just woke up and may have lit the monitors without any input
+                self.handled, answered = None, time.monotonic()
+            clock = time.time()
+            try:
+                last = self.step(last)
+                answered = time.monotonic()
+            except (OSError, ValueError, KeyError):
+                last = None  # the app restarted: its request numbers start again
+            time.sleep(3)
+
+
 class Muse:
     def __init__(self, config, data_dir, start_timeout=900):
         self.config = config
@@ -127,8 +195,10 @@ class Muse:
         self.settings = {
             "model": first["id"], "context": first["default_context"], "vram_mib": 0,
             "power_w": 0, "idle_min": 0, "temperature": None, "thinking": "long",
-            "autostart": False,
+            "autostart": False, "screen_auto": True, "screen_min": 5,
         }
+        self.screen_request = {"id": 0, "action": None}
+        self.screen_seen = -60.0  # when the screen helper last asked
         saved = read_json(self.data / "settings.json", {})
         try:
             self.settings = self.validate(saved)
@@ -158,8 +228,10 @@ class Muse:
         t = s["temperature"]
         if t is not None and (type(t) not in (int, float) or not 0 <= t <= 1.5):
             raise ValueError("창의성 값이 잘못됐어요.")
-        if type(s["autostart"]) is not bool:
-            raise ValueError("자동 시작 값이 잘못됐어요.")
+        if type(s["autostart"]) is not bool or type(s["screen_auto"]) is not bool:
+            raise ValueError("켜기/끄기 값이 잘못됐어요.")
+        if s["screen_min"] not in SCREEN_CHOICES:
+            raise ValueError("화면 끄기 시간이 잘못됐어요.")
         gpu = self.gpu()
         if gpu and s["vram_mib"] and not 4096 <= s["vram_mib"] <= gpu["mem_total"]:
             raise ValueError("그래픽 메모리 한도가 범위를 벗어났어요.")
@@ -217,11 +289,25 @@ class Muse:
             self.set_applied(None)
         return {
             "phase": phase, "error": self.error, "settings": self.settings, "applied": self.applied,
-            "gpu": self.gpu(), "power_ready": self.power_ready(),
+            "screen_ready": self.screen_ready(), "gpu": self.gpu(), "power_ready": self.power_ready(),
             "sampling": bool(self.config.get("sampling_supported")),
             "models": [{k: m.get(k) for k in ("id", "label", "detail", "contexts", "default_context", "slow_from")}
                        for m in self.config["models"]],
         }
+
+    def screen_ready(self):
+        return time.monotonic() - self.screen_seen < 30
+
+    def screen_state(self):
+        ready, self.screen_seen = self.screen_ready(), time.monotonic()
+        return {"muse_on": self.probe() != "off", "auto": self.settings["screen_auto"],
+                "minutes": self.settings["screen_min"], "request": self.screen_request, "helper": ready}
+
+    def screen(self, action):
+        if not self.screen_ready():
+            raise ValueError("PC에 로그인되어 있어야 화면을 켜고 끌 수 있어요.")
+        self.screen_request = {"id": self.screen_request["id"] + 1, "action": action}
+        return True
 
     # ---- actions
     def strata(self, args, timeout):
@@ -450,6 +536,11 @@ def make_handler(muse, pc):
         def get_state(self):
             return muse.state()
 
+        def do_GET(self):
+            if self.path == "/api/screen" and self.allowed():
+                return self.send(200, muse.screen_state())
+            super().do_GET()
+
         def post(self, body):
             pc.touch()
             if self.path == "/api/on":
@@ -458,6 +549,8 @@ def make_handler(muse, pc):
                 ok = muse.stop()
             elif self.path == "/api/settings":
                 ok = muse.update(body["settings"], body.get("restart") is True)
+            elif self.path in ("/api/screen/off", "/api/screen/on"):
+                ok = muse.screen(self.path.rsplit("/", 1)[1])
             elif self.path == "/api/pc/sleep":
                 ok = muse.leave(pc.sleep)
             elif self.path == "/api/pc/shutdown":
@@ -477,8 +570,17 @@ def main():
         sys.exit("config.json이 없어요. config.example.json을 복사해서 채워 주세요.")
     muse = Muse(config, HERE / "data")
     pc = PC(muse)
-    server = Server(("127.0.0.1", config["port"]), make_handler(muse, pc))
-    if sys.platform == "win32":
+    screen = Screen(config["port"]) if sys.platform == "win32" else None
+    try:
+        server = Server(("127.0.0.1", config["port"]), make_handler(muse, pc))
+    except OSError:
+        # Already running, perhaps from boot and outside this session: stay only to handle the screen for it.
+        if screen and screen.in_user_session() and not screen.ask()["helper"]:
+            return screen.loop()
+        raise
+    if screen:
+        if screen.in_user_session():
+            threading.Thread(target=screen.loop, daemon=True).start()
         threading.Thread(target=pc.keep_awake, daemon=True).start()
     if muse.settings["autostart"] and muse.probe() == "off":
         muse.start()
